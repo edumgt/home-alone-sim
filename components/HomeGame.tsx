@@ -1,0 +1,551 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { soundManager } from '@/lib/audio/sound';
+import { getHouseStep, getTierSpec } from '@/lib/game/catalog';
+import {
+  SAVE_STORAGE_KEY,
+  advanceTutorialStep,
+  buyNewFurniture,
+  computeHouseStats,
+  createInitialGameState,
+  createTroubleEvent,
+  movePlacedFurniture,
+  moveToNextHouse,
+  parseSave,
+  resolveActiveTrouble,
+  sellPlacedFurniture,
+  serializeSave,
+  skipTutorial,
+  upgradePlacedFurniture,
+} from '@/lib/game/engine';
+import {
+  FurnitureCategory,
+  GameScreenState,
+  GameState,
+  InteractionMode,
+} from '@/lib/game/types';
+import { CameraPreset, HomeSimScene } from '@/lib/three/houseScene';
+import GameHud from './GameHud';
+import ManualModal from './ManualModal';
+import { HouseMovedModal, PauseModal } from './Modals';
+import TitleScreen from './TitleScreen';
+
+interface FloatingToast {
+  id: number;
+  text: string;
+  tone: 'gold' | 'green' | 'red';
+}
+
+export default function HomeGame() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<HomeSimScene | null>(null);
+
+  const [screenState, setScreenState] = useState<GameScreenState>('title');
+  const [gameState, setGameState] = useState<GameState>(() =>
+    createInitialGameState(),
+  );
+  const [savedPreview, setSavedPreview] = useState<GameState | null>(null);
+
+  const [placementMode, setPlacementMode] = useState(false);
+  const [selectedFurnitureId, setSelectedFurnitureId] = useState<string | null>(
+    null,
+  );
+  const [shopOpen, setShopOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('default');
+
+  const [interactionMode, setInteractionMode] =
+    useState<InteractionMode>('idle');
+  const [interactionLabel, setInteractionLabel] = useState('');
+  const [fixProgress, setFixProgress] = useState(0);
+  const [floatingMarker, setFloatingMarker] = useState<{
+    x: number;
+    y: number;
+    visible: boolean;
+  } | null>(null);
+  const [toasts, setToasts] = useState<FloatingToast[]>([]);
+
+  const stateRef = useRef(gameState);
+  const screenStateRef = useRef(screenState);
+
+  useEffect(() => {
+    stateRef.current = gameState;
+  }, [gameState]);
+
+  useEffect(() => {
+    screenStateRef.current = screenState;
+  }, [screenState]);
+
+  const toastIdRef = useRef(1);
+
+  const pushToast = useCallback(
+    (text: string, tone: 'gold' | 'green' | 'red' = 'gold') => {
+      const id = toastIdRef.current++;
+      setToasts((prev) => [...prev.slice(-2), { id, text, tone }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 2600);
+    },
+    [],
+  );
+
+  // Sync body[data-state] for accessibility & testing
+  useEffect(() => {
+    document.body.dataset.state = screenState;
+  }, [screenState]);
+
+  // Persist save state
+  useEffect(() => {
+    if (screenState === 'playing' || screenState === 'gameover') {
+      try {
+        window.localStorage.setItem(SAVE_STORAGE_KEY, serializeSave(gameState));
+      } catch {
+        // Ignore quota errors
+      }
+    }
+  }, [gameState, screenState]);
+
+  // Load saved game + ?autostart=1 support on mount
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const shouldAutostart = params.get('autostart') === '1';
+
+    let parsed: GameState | null = null;
+    try {
+      const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
+      parsed = parseSave(raw);
+    } catch {
+      // Ignore storage failures
+    }
+
+    if (shouldAutostart) {
+      document.body.dataset.state = 'playing';
+    }
+
+    Promise.resolve().then(() => {
+      if (parsed) setSavedPreview(parsed);
+      if (shouldAutostart) setScreenState('playing');
+    });
+  }, []);
+
+  // Stable callback bridge for Three.js scene
+  const handleSceneTroubleSolved = useCallback(() => {
+    const res = resolveActiveTrouble(stateRef.current);
+    if (res.ok) {
+      let nextState = res.state;
+      const tut = advanceTutorialStep(nextState, 1);
+      if (tut.advanced) {
+        nextState = tut.state;
+        pushToast(
+          `가이드 2단계 완료! +₩${tut.bonus.toLocaleString()}`,
+          'gold',
+        );
+      }
+      setGameState(nextState);
+      soundManager.playReward();
+      pushToast(`해결 완료! +₩${res.earned.toLocaleString()}`, 'green');
+    }
+  }, [pushToast]);
+
+  const handleScenePassiveCozyTick = useCallback(() => {
+    const cur = stateRef.current;
+    const stats = computeHouseStats(cur);
+    const bonus = stats.passiveTickIncome;
+    setGameState((prev) => ({
+      ...prev,
+      money: prev.money + bonus,
+      totalEarned: prev.totalEarned + bonus,
+    }));
+    pushToast(`편안한 휴식 보너스 +₩${bonus.toLocaleString()}`, 'gold');
+  }, [pushToast]);
+
+  const handleSceneMoveFurniture = useCallback(
+    (id: string, gx: number, gz: number, rotation: 0 | 1 | 2 | 3) => {
+      const res = movePlacedFurniture(stateRef.current, id, gx, gz, rotation);
+      if (res.ok) {
+        let nextState = res.state;
+        const tut = advanceTutorialStep(nextState, 3);
+        if (tut.advanced) {
+          nextState = tut.state;
+          soundManager.playReward();
+          pushToast(
+            `모든 가이드 완료! +₩${tut.bonus.toLocaleString()}`,
+            'gold',
+          );
+        }
+        setGameState(nextState);
+        soundManager.playPlace();
+      } else {
+        soundManager.playError();
+      }
+    },
+    [pushToast],
+  );
+
+  // Mount Three.js scene once
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const scene = new HomeSimScene(container, stateRef.current, {
+      onTroubleSolved: handleSceneTroubleSolved,
+      onPassiveCozyTick: handleScenePassiveCozyTick,
+      onSelectFurniture: (id) => setSelectedFurnitureId(id),
+      onMoveFurniture: handleSceneMoveFurniture,
+      onInteractionChange: (mode, label, progress) => {
+        setInteractionMode(mode);
+        setInteractionLabel(label);
+        setFixProgress(progress);
+        if (
+          (mode === 'sitting' || mode === 'watching_tv') &&
+          stateRef.current.tutorialStep === 0
+        ) {
+          const tut = advanceTutorialStep(stateRef.current, 0);
+          if (tut.advanced) {
+            stateRef.current = tut.state;
+            setGameState(tut.state);
+            pushToast(
+              `가이드 1단계 완료! +₩${tut.bonus.toLocaleString()}`,
+              'gold',
+            );
+          }
+        }
+      },
+      onFloatingMarker: (marker) => setFloatingMarker(marker),
+      onPlaySound: (kind, arg) => {
+        if (kind === 'step') soundManager.playStep();
+        else if (kind === 'sit') soundManager.playSit();
+        else if (kind === 'tv') soundManager.playTvToggle(arg === 1);
+        else if (kind === 'fixTick') soundManager.playFixTick(arg ?? 0);
+        else if (kind === 'error') soundManager.playError();
+      },
+    });
+
+    sceneRef.current = scene;
+    scene.setScreenState(screenStateRef.current);
+
+    return () => {
+      scene.dispose();
+      sceneRef.current = null;
+    };
+  }, [
+    handleSceneMoveFurniture,
+    handleScenePassiveCozyTick,
+    handleSceneTroubleSolved,
+    pushToast,
+  ]);
+
+  // Sync gameState & screenState & placementMode into Three.js scene
+  useEffect(() => {
+    sceneRef.current?.syncState(gameState);
+  }, [gameState]);
+
+  useEffect(() => {
+    sceneRef.current?.setScreenState(screenState);
+  }, [screenState]);
+
+  useEffect(() => {
+    sceneRef.current?.setPlacementMode(placementMode, selectedFurnitureId);
+  }, [placementMode, selectedFurnitureId]);
+
+  // Trouble spawning timer while playing
+  useEffect(() => {
+    if (screenState !== 'playing') return;
+    if (gameState.activeTrouble) return;
+
+    const house = getHouseStep(gameState.houseStep);
+    const isFirst = gameState.troublesSolved === 0;
+    const baseMs = isFirst ? 2200 : house.troubleIntervalSec * 1000;
+    const delayMs =
+      interactionMode === 'watching_tv' || interactionMode === 'sitting'
+        ? Math.round(baseMs * 0.72)
+        : baseMs;
+
+    const timer = window.setTimeout(() => {
+      setGameState((prev) => {
+        if (prev.activeTrouble) return prev;
+        const trouble = createTroubleEvent(prev);
+        if (!trouble) return prev;
+        soundManager.playTroubleAlert();
+        return { ...prev, activeTrouble: trouble };
+      });
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    screenState,
+    gameState.activeTrouble,
+    gameState.houseStep,
+    gameState.troublesSolved,
+    interactionMode,
+  ]);
+
+  const startNewGame = useCallback(() => {
+    const fresh = createInitialGameState();
+    setGameState(fresh);
+    setPlacementMode(false);
+    setSelectedFurnitureId(null);
+    setShopOpen(false);
+    setInteractionMode('idle');
+    setFixProgress(0);
+    setScreenState('playing');
+    document.body.dataset.state = 'playing';
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }, []);
+
+  const continueSavedGame = useCallback(() => {
+    if (savedPreview) {
+      setGameState(savedPreview);
+    }
+    setPlacementMode(false);
+    setShopOpen(false);
+    setScreenState('playing');
+    document.body.dataset.state = 'playing';
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }, [savedPreview]);
+
+  // Global keyboard shortcuts (Title Enter/Space, Pause Esc/P, Mute M)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (screenStateRef.current === 'title') {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          if (savedPreview) continueSavedGame();
+          else startNewGame();
+        }
+        return;
+      }
+
+      if (screenStateRef.current === 'playing') {
+        if (e.code === 'Escape' || e.code === 'KeyP') {
+          e.preventDefault();
+          setScreenState('paused');
+          return;
+        }
+        if (e.code === 'KeyM') {
+          e.preventDefault();
+          soundManager.muted = !soundManager.muted;
+          setMuted(soundManager.muted);
+        }
+      } else if (screenStateRef.current === 'paused') {
+        if (e.code === 'Escape' || e.code === 'KeyP') {
+          e.preventDefault();
+          setScreenState('playing');
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [continueSavedGame, savedPreview, startNewGame]);
+
+  const stats = useMemo(() => computeHouseStats(gameState), [gameState]);
+
+  const handleBuyFurniture = (category: FurnitureCategory) => {
+    const res = buyNewFurniture(gameState, category);
+    if (!res.ok) {
+      soundManager.playError();
+      pushToast(res.reason ?? '구매할 수 없습니다.', 'red');
+      return;
+    }
+    let nextState = res.state;
+    const tut = advanceTutorialStep(nextState, 2);
+    if (tut.advanced) {
+      nextState = tut.state;
+      pushToast(`가이드 3단계 완료! +₩${tut.bonus.toLocaleString()}`, 'gold');
+    }
+    setGameState(nextState);
+    soundManager.playUpgrade();
+    const spec = getTierSpec(category, 1);
+    pushToast(`${spec.name} 배치 완료!`, 'green');
+    if (res.placedId) {
+      setSelectedFurnitureId(res.placedId);
+      setPlacementMode(true);
+      setShopOpen(false);
+    }
+  };
+
+  const handleUpgradeFurniture = (furnitureId: string) => {
+    const res = upgradePlacedFurniture(gameState, furnitureId);
+    if (!res.ok) {
+      soundManager.playError();
+      pushToast(res.reason ?? '업그레이드할 수 없습니다.', 'red');
+      return;
+    }
+    let nextState = res.state;
+    const tut = advanceTutorialStep(nextState, 2);
+    if (tut.advanced) {
+      nextState = tut.state;
+      pushToast(`가이드 3단계 완료! +₩${tut.bonus.toLocaleString()}`, 'gold');
+    }
+    setGameState(nextState);
+    soundManager.playUpgrade();
+    sceneRef.current?.triggerUpgradeBurst(furnitureId);
+    const updated = res.state.furniture.find((f) => f.id === furnitureId);
+    if (updated) {
+      const spec = getTierSpec(updated.category, updated.tier);
+      pushToast(`${spec.name}(으)로 업그레이드!`, 'gold');
+    }
+  };
+
+  const handleSellSelected = () => {
+    if (!selectedFurnitureId) return;
+    const res = sellPlacedFurniture(gameState, selectedFurnitureId);
+    if (!res.ok) {
+      soundManager.playError();
+      pushToast(res.reason ?? '처분할 수 없습니다.', 'red');
+      return;
+    }
+    setGameState(res.state);
+    setSelectedFurnitureId(null);
+    soundManager.playReward();
+    pushToast(`가구 처분 +₩${res.refund.toLocaleString()}`, 'gold');
+  };
+
+  const handleMoveHouse = () => {
+    const res = moveToNextHouse(gameState);
+    if (!res.ok) {
+      soundManager.playError();
+      pushToast(res.reason ?? '아직 이사 조건을 충족하지 못했습니다.', 'red');
+      return;
+    }
+    setGameState(res.state);
+    setPlacementMode(false);
+    setShopOpen(false);
+    setSelectedFurnitureId(null);
+    soundManager.playMoveHouse();
+    setScreenState('gameover');
+    document.body.dataset.state = 'gameover';
+  };
+
+  const handleCycleCamera = () => {
+    const order: CameraPreset[] = ['default', 'closeup', 'top'];
+    const next = order[(order.indexOf(cameraPreset) + 1) % order.length];
+    setCameraPreset(next);
+    sceneRef.current?.setCameraPreset(next);
+  };
+
+  const handleToggleMute = () => {
+    soundManager.muted = !soundManager.muted;
+    setMuted(soundManager.muted);
+  };
+
+  return (
+    <main className="relative w-screen h-screen overflow-hidden bg-[#16181d]">
+      {/* Dedicated WebGL Mount Container (isolated from React HUD re-renders) */}
+      <div
+        ref={mountRef}
+        data-testid="home-3d-canvas"
+        className="fixed inset-0 w-full h-full"
+      />
+
+      {screenState === 'title' && (
+        <TitleScreen
+          hasSavedGame={savedPreview !== null}
+          savedStep={savedPreview?.houseStep ?? 1}
+          onStartNew={startNewGame}
+          onContinue={continueSavedGame}
+          onOpenManual={() => setManualOpen(true)}
+        />
+      )}
+
+      {(screenState === 'playing' || screenState === 'paused') && (
+        <GameHud
+          gameState={gameState}
+          stats={stats}
+          placementMode={placementMode}
+          selectedFurnitureId={selectedFurnitureId}
+          shopOpen={shopOpen}
+          muted={muted}
+          cameraPreset={cameraPreset}
+          interactionMode={interactionMode}
+          interactionLabel={interactionLabel}
+          fixProgress={fixProgress}
+          floatingMarker={floatingMarker}
+          toasts={toasts}
+          onTogglePlacement={() => {
+            setShopOpen(false);
+            setPlacementMode((v) => {
+              const next = !v;
+              if (next && !selectedFurnitureId && gameState.furniture[0]) {
+                setSelectedFurnitureId(gameState.furniture[0].id);
+              }
+              return next;
+            });
+          }}
+          onToggleShop={() => {
+            setPlacementMode(false);
+            setShopOpen((v) => !v);
+          }}
+          onRotateSelected={() => sceneRef.current?.rotateSelectedFurniture()}
+          onSellSelected={handleSellSelected}
+          onSelectFurnitureForMove={(id) => {
+            setShopOpen(false);
+            setPlacementMode(true);
+            setSelectedFurnitureId(id);
+          }}
+          onBuyFurniture={handleBuyFurniture}
+          onUpgradeFurniture={handleUpgradeFurniture}
+          onRelaxTv={() => {
+            setPlacementMode(false);
+            setShopOpen(false);
+            sceneRef.current?.commandRelaxAndWatchTv();
+          }}
+          onFixTrouble={() => {
+            setPlacementMode(false);
+            setShopOpen(false);
+            sceneRef.current?.commandFixActiveTrouble();
+          }}
+          onMoveHouse={handleMoveHouse}
+          onCycleCamera={handleCycleCamera}
+          onToggleMute={handleToggleMute}
+          onOpenManual={() => setManualOpen(true)}
+          onSkipTutorial={() => setGameState((prev) => skipTutorial(prev))}
+          onPause={() => setScreenState('paused')}
+        />
+      )}
+
+      {screenState === 'paused' && (
+        <PauseModal
+          onResume={() => setScreenState('playing')}
+          onOpenManual={() => setManualOpen(true)}
+          onRestart={startNewGame}
+          onToTitle={() => {
+            setSavedPreview(gameState);
+            setScreenState('title');
+          }}
+        />
+      )}
+
+      {screenState === 'gameover' && (
+        <HouseMovedModal
+          gameState={gameState}
+          isFinalPenthouse={gameState.houseStep === 4}
+          onContinuePlaying={() => {
+            setScreenState('playing');
+            document.body.dataset.state = 'playing';
+          }}
+          onRestart={startNewGame}
+        />
+      )}
+
+      {manualOpen && (
+        <ManualModal
+          inGame={screenState !== 'title'}
+          onClose={() => setManualOpen(false)}
+          onRestartTutorial={() => {
+            setGameState((prev) => ({ ...prev, tutorialStep: 0 }));
+            setManualOpen(false);
+            setScreenState('playing');
+          }}
+        />
+      )}
+    </main>
+  );
+}

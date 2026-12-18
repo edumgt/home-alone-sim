@@ -3,6 +3,7 @@
 import React from 'react';
 import {
   BookOpen,
+  CloudLightning,
   Gamepad2,
   Home,
   LayoutGrid,
@@ -74,6 +75,10 @@ export default function ManualModal({
                 <span className="font-semibold text-[#f7f4ec]">가구 배치:</span>{' '}
                 배치 모드에서 바닥 클릭 이동 · R 키 회전
               </div>
+              <div>
+                <span className="font-semibold text-[#f7f4ec]">집 수리:</span>{' '}
+                F 키 또는 [집 수리] 버튼 · 손상된 벽 클릭
+              </div>
             </div>
           </section>
 
@@ -108,11 +113,30 @@ export default function ManualModal({
             </p>
           </section>
 
-          {/* 4. House Progression */}
+          {/* 4. Seasons, Weather Disasters & House Repair */}
+          <section className="rounded-lg border border-white/10 bg-[#20242e] p-4">
+            <div className="flex items-center gap-2 text-[#38bdf8] font-semibold">
+              <CloudLightning className="w-4 h-4" />
+              <h3>4. 4계절 변화 · 자연재해 &amp; 집 수리</h3>
+            </div>
+            <ul className="mt-2.5 space-y-1.5 text-xs sm:text-sm text-[#d6d3cb] list-disc pl-5">
+              <li>
+                집 밖 마당은 <strong className="text-white">봄(벚꽃) · 여름(녹음) · 가을(단풍) · 겨울(눈)</strong> 4계절로 순환하며, 계절에 따라 <strong className="text-white">폭우, 태풍, 우박, 천둥번개</strong>가 발생합니다.
+              </li>
+              <li>
+                자연재해가 닥치면 <strong className="text-white">집 내구도</strong>가 줄어들고 벽면 균열과 누수가 나타납니다. 내구도가 65% 아래로 떨어지면 보상 배율이 줄어듭니다.
+              </li>
+              <li>
+                <strong className="text-white">F 키</strong>나 <strong className="text-white">[집 수리]</strong> 버튼을 눌러 집을 보수하면 내구도가 100%로 복구됩니다. (자금이 부족할 때도 보유 자금 한도 내 응급 수리가 가능합니다!)
+              </li>
+            </ul>
+          </section>
+
+          {/* 5. House Progression */}
           <section className="rounded-lg border border-white/10 bg-[#20242e] p-4">
             <div className="flex items-center gap-2 text-[#f472b6] font-semibold">
               <Home className="w-4 h-4" />
-              <h3>4. 단계별 집 이사 목표 (STEP 1 ~ 4)</h3>
+              <h3>5. 단계별 집 이사 목표 (STEP 1 ~ 4)</h3>
             </div>
             <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
               {HOUSE_STEPS.map((h) => (

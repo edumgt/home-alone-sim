@@ -12,6 +12,7 @@ import {
 } from '../game/types';
 import { CharacterRig, createCharacterModel } from './characterModel';
 import { BuiltFurnitureModel, buildFurnitureModel } from './furnitureModels';
+import { OutdoorEnvironment } from './outdoorEnvironment';
 import {
   TvScreenController,
   createContactShadowTexture,
@@ -34,6 +35,7 @@ export type CameraPreset = 'default' | 'closeup' | 'top';
 
 export interface SceneCallbacks {
   onTroubleSolved: () => void;
+  onHouseRepaired: () => void;
   onPassiveCozyTick: () => void;
   onSelectFurniture: (id: string | null) => void;
   onMoveFurniture: (
@@ -51,7 +53,7 @@ export interface SceneCallbacks {
     troubleScreen: { x: number; y: number; visible: boolean } | null,
   ) => void;
   onPlaySound: (
-    kind: 'step' | 'sit' | 'tv' | 'fixTick' | 'error',
+    kind: 'step' | 'sit' | 'tv' | 'fixTick' | 'error' | 'thunder' | 'repairHit',
     arg?: number,
   ) => void;
 }
@@ -88,8 +90,18 @@ export class HomeSimScene {
   private gridHelperGroup = new THREE.Group();
   private placementHighlight: THREE.Mesh;
   private floorMesh: THREE.Mesh | null = null;
+  private hemiLight: THREE.HemisphereLight;
   private dirLight: THREE.DirectionalLight;
   private interiorLight: THREE.PointLight;
+  private windowGlassMat: THREE.MeshStandardMaterial | null = null;
+  private outdoorEnv: OutdoorEnvironment;
+
+  private damageGroup = new THREE.Group();
+  private minorDamageMeshes: THREE.Object3D[] = [];
+  private severeDamageMeshes: THREE.Object3D[] = [];
+  private repairBeacon: THREE.Mesh | null = null;
+  private repairHitProxy: THREE.Mesh | null = null;
+  private repairSpotLocal = new THREE.Vector3(-2, 0, 0);
 
   private furnitureModels = new Map<string, BuiltFurnitureModel>();
   private interactables: THREE.Object3D[] = [];
@@ -109,10 +121,14 @@ export class HomeSimScene {
   private cozyTickTimer = 0;
   private fixingActive = false;
   private fixElapsed = 0;
+  private repairingActive = false;
+  private repairElapsed = 0;
+  private cameraTrauma = 0;
   private pendingAction:
     | { type: 'sit'; furnitureId: string }
     | { type: 'tv'; furnitureId: string }
     | { type: 'fix' }
+    | { type: 'repair' }
     | null = null;
 
   private tvScreenCtrl: TvScreenController;
@@ -212,8 +228,8 @@ export class HomeSimScene {
     });
 
     // 3-point warm/cool lighting rig
-    const hemi = new THREE.HemisphereLight('#c4dcf5', '#4a3d33', 0.72);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight('#c4dcf5', '#4a3d33', 0.75);
+    this.scene.add(this.hemiLight);
 
     this.dirLight = new THREE.DirectionalLight('#fff1d9', 1.65);
     this.dirLight.position.set(7, 11, 6);
@@ -237,10 +253,14 @@ export class HomeSimScene {
     this.interiorLight.position.set(0, 2.4, 0);
     this.scene.add(this.interiorLight);
 
+    this.outdoorEnv = new OutdoorEnvironment();
+    this.scene.add(this.outdoorEnv.root);
+
     this.tvScreenCtrl = createTvScreenController(this.maxAnisotropy);
     this.shadowTex = createContactShadowTexture();
 
     this.scene.add(this.houseGroup);
+    this.scene.add(this.damageGroup);
     this.scene.add(this.furnitureGroup);
     this.scene.add(this.gridHelperGroup);
     this.gridHelperGroup.visible = false;
@@ -373,6 +393,13 @@ export class HomeSimScene {
       if (this.gameState.activeTrouble && !this.placementMode) {
         e.preventDefault();
         this.commandFixActiveTrouble();
+      }
+    }
+
+    if (e.code === 'KeyF' && !this.placementMode) {
+      if (this.gameState.houseDurability < 100) {
+        e.preventDefault();
+        this.commandRepairHouse();
       }
     }
 
@@ -529,12 +556,16 @@ export class HomeSimScene {
       return;
     }
 
-    // Normal Play Mode: check interactables (troubles & furniture)
+    // Normal Play Mode: check interactables (troubles, house repair spot, & furniture)
     const hits = this.raycaster.intersectObjects(this.interactables, false);
     if (hits.length > 0) {
       const hit = hits[0].object;
       if (hit.userData.kind === 'trouble') {
         this.commandFixActiveTrouble();
+        return;
+      }
+      if (hit.userData.kind === 'repair') {
+        this.commandRepairHouse();
         return;
       }
       if (hit.userData.kind === 'furniture') {
@@ -553,6 +584,7 @@ export class HomeSimScene {
         this.sittingOnId = null;
         this.pendingAction = null;
         this.fixingActive = false;
+        this.repairingActive = false;
         this.walkTarget = new THREE.Vector3(pt.x, 0, pt.z);
         this.callbacks.onInteractionChange('idle', '', 0);
       }
@@ -720,6 +752,16 @@ export class HomeSimScene {
     this.pendingAction = { type: 'fix' };
     this.interactionMode = 'idle';
     this.sittingOnId = null;
+    this.repairingActive = false;
+  }
+
+  public commandRepairHouse() {
+    if (this.gameState.houseDurability >= 100) return;
+    this.walkTarget = this.repairSpotLocal.clone();
+    this.pendingAction = { type: 'repair' };
+    this.interactionMode = 'idle';
+    this.sittingOnId = null;
+    this.fixingActive = false;
   }
 
   public triggerUpgradeBurst(furnitureId: string) {
@@ -732,6 +774,7 @@ export class HomeSimScene {
   public syncState(nextState: GameState) {
     const prevStep = this.currentHouseStepBuilt;
     const prevFurnitureCount = this.gameState?.furniture.length ?? 0;
+    const prevNeedsRepair = (this.gameState?.houseDurability ?? 100) < 96;
     this.gameState = nextState;
 
     if (prevStep !== nextState.houseStep) {
@@ -742,14 +785,23 @@ export class HomeSimScene {
       this.pendingAction = null;
       this.interactionMode = 'idle';
       this.sittingOnId = null;
+      this.repairingActive = false;
       this.setCameraPreset('default');
       if (prevStep !== -1) {
         this.spawnBurst(0, 1.2, 0, '#34d399', 24);
       }
     }
 
-    this.syncFurnitureModels(nextState.furniture, nextState.furniture.length > prevFurnitureCount);
+    this.outdoorEnv.setEnvironment(nextState.season, nextState.weather);
+    this.syncHouseDamageVisuals(nextState.houseDurability);
+    this.syncFurnitureModels(
+      nextState.furniture,
+      nextState.furniture.length > prevFurnitureCount,
+    );
     this.syncTroubleModel(nextState.activeTrouble);
+    if (prevNeedsRepair !== nextState.houseDurability < 96) {
+      this.rebuildInteractables();
+    }
 
     if (this.placementMode && this.selectedFurnitureId) {
       const sel = nextState.furniture.find(
@@ -907,17 +959,19 @@ export class HomeSimScene {
     winFrame.position.set(-w / 2 + 0.03, winY, -0.2);
     this.houseGroup.add(winFrame);
 
+    const winGlassMat = new THREE.MeshStandardMaterial({
+      color: stepNum === 4 ? '#1e3a5f' : '#bae6fd',
+      emissive: new THREE.Color(
+        stepNum === 4 ? '#1d4ed8' : stepNum === 3 ? '#f6bd60' : '#93c5fd',
+      ),
+      emissiveIntensity: stepNum === 1 ? 0.45 : 0.75,
+      roughness: 0.1,
+      metalness: 0.2,
+    });
+    this.windowGlassMat = winGlassMat;
     const winGlass = new THREE.Mesh(
       new THREE.PlaneGeometry(winW, winH),
-      new THREE.MeshStandardMaterial({
-        color: stepNum === 4 ? '#1e3a5f' : '#bae6fd',
-        emissive: new THREE.Color(
-          stepNum === 4 ? '#1d4ed8' : stepNum === 3 ? '#f6bd60' : '#93c5fd',
-        ),
-        emissiveIntensity: stepNum === 1 ? 0.45 : 0.75,
-        roughness: 0.1,
-        metalness: 0.2,
-      }),
+      winGlassMat,
     );
     winGlass.rotation.y = Math.PI / 2;
     winGlass.position.set(-w / 2 + 0.075, winY, -0.2);
@@ -943,38 +997,42 @@ export class HomeSimScene {
       this.houseGroup.add(artCanvas);
     }
 
-    // Penthouse city skyline silhouettes outside the diorama
-    if (stepNum >= 3) {
+    // Distant penthouse skyline silhouettes (step 4)
+    if (stepNum === 4) {
       const bldgMat = new THREE.MeshStandardMaterial({
-        color: stepNum === 4 ? '#111827' : '#64748b',
+        color: '#111827',
         roughness: 0.7,
       });
       const winLitMat = new THREE.MeshStandardMaterial({
         color: '#fde68a',
         emissive: new THREE.Color('#fbbf24'),
-        emissiveIntensity: stepNum === 4 ? 1.1 : 0.35,
+        emissiveIntensity: 1.1,
       });
       for (let i = 0; i < 6; i++) {
-        const bh = 2.5 + (i % 3) * 1.4;
-        const bx = -w * 0.8 - 2.2;
-        const bz = -d * 0.5 + i * 2.1;
+        const bh = 3.2 + (i % 3) * 1.6;
+        const bx = -w * 0.9 - 5.2;
+        const bz = -d * 0.6 + i * 2.5;
         const bldg = new THREE.Mesh(
-          new THREE.BoxGeometry(1.2, bh, 1.4),
+          new THREE.BoxGeometry(1.4, bh, 1.6),
           bldgMat,
         );
         bldg.position.set(bx, bh / 2 - 2.2, bz);
         this.houseGroup.add(bldg);
 
-        if (stepNum === 4) {
-          const strip = new THREE.Mesh(
-            new THREE.BoxGeometry(0.05, bh * 0.5, 0.3),
-            winLitMat,
-          );
-          strip.position.set(bx + 0.62, bh / 2 - 1.9, bz);
-          this.houseGroup.add(strip);
-        }
+        const strip = new THREE.Mesh(
+          new THREE.BoxGeometry(0.05, bh * 0.5, 0.32),
+          winLitMat,
+        );
+        strip.position.set(bx + 0.72, bh / 2 - 1.9, bz);
+        this.houseGroup.add(strip);
       }
     }
+
+    // Update outdoor yard & trees around the house bounds
+    this.outdoorEnv.setHouseBounds(w, d);
+
+    // Build visible structural damage overlays (wall cracks, leaks & repair beacon)
+    this.rebuildDamageOverlays(w, d, h);
 
     // Grid lines for Placement Mode (y = 0.03)
     const lineMat = new THREE.LineBasicMaterial({
@@ -995,6 +1053,114 @@ export class HomeSimScene {
     }
     const gridGeo = new THREE.BufferGeometry().setFromPoints(pts);
     this.gridHelperGroup.add(new THREE.LineSegments(gridGeo, lineMat));
+  }
+
+  private rebuildDamageOverlays(w: number, d: number, h: number) {
+    while (this.damageGroup.children.length > 0) {
+      this.damageGroup.remove(this.damageGroup.children[0]);
+    }
+    this.minorDamageMeshes = [];
+    this.severeDamageMeshes = [];
+
+    const crackMat = new THREE.MeshStandardMaterial({
+      color: '#2b2523',
+      roughness: 0.95,
+      metalness: 0,
+    });
+    const leakMat = new THREE.MeshStandardMaterial({
+      color: '#38bdf8',
+      roughness: 0.12,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.65,
+    });
+
+    // Multi-segment jagged wall crack + damp spot near front-left wall
+    const crackSegments: Array<[number, number, number, number, number]> = [
+      [h * 0.44, -0.35, 0.42, 0.35, 0],
+      [h * 0.33, -0.25, 0.38, -0.45, 0],
+      [h * 0.22, -0.32, 0.32, 0.25, 0],
+    ];
+    for (const [cy, cz, len, rx, rz] of crackSegments) {
+      const seg = new THREE.Mesh(
+        new THREE.BoxGeometry(0.025, len, 0.035),
+        crackMat,
+      );
+      seg.position.set(-w / 2 + 0.02, cy, cz);
+      seg.rotation.x = rx;
+      seg.rotation.z = rz;
+      this.damageGroup.add(seg);
+      this.minorDamageMeshes.push(seg);
+    }
+
+    const floorDamp = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.38, 0.44, 0.014, 16),
+      leakMat,
+    );
+    floorDamp.position.set(-w / 2 + 0.52, 0.022, 0.72);
+    this.damageGroup.add(floorDamp);
+    this.minorDamageMeshes.push(floorDamp);
+
+    // Severe jagged cracks on back wall when durability < 68
+    const backSegments: Array<[number, number, number, number]> = [
+      [w * 0.18, h * 0.55, 0.48, -0.42],
+      [w * 0.24, h * 0.43, 0.42, 0.38],
+      [w * 0.21, h * 0.31, 0.36, -0.28],
+    ];
+    for (const [bx, by, len, rz] of backSegments) {
+      const seg = new THREE.Mesh(
+        new THREE.BoxGeometry(0.035, len, 0.025),
+        crackMat,
+      );
+      seg.position.set(bx, by, -d / 2 + 0.02);
+      seg.rotation.z = rz;
+      this.damageGroup.add(seg);
+      this.severeDamageMeshes.push(seg);
+    }
+
+    // Repair marker & invisible clickable hit proxy in clear spot along left wall
+    this.repairSpotLocal.set(-w / 2 + 0.78, 0, 0.72);
+
+    const repairBeacon = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.16, 0),
+      new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        emissive: new THREE.Color('#0284c7'),
+        emissiveIntensity: 1.0,
+        roughness: 0.25,
+        metalness: 0.3,
+      }),
+    );
+    repairBeacon.position.set(
+      this.repairSpotLocal.x - 0.35,
+      1.08,
+      this.repairSpotLocal.z,
+    );
+    this.damageGroup.add(repairBeacon);
+    this.repairBeacon = repairBeacon;
+
+    const hitProxy = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 1.5, 0.95),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    hitProxy.position.set(
+      this.repairSpotLocal.x - 0.25,
+      0.75,
+      this.repairSpotLocal.z,
+    );
+    hitProxy.userData.kind = 'repair';
+    this.damageGroup.add(hitProxy);
+    this.repairHitProxy = hitProxy;
+
+    this.syncHouseDamageVisuals(this.gameState.houseDurability);
+  }
+
+  private syncHouseDamageVisuals(durability: number) {
+    const showMinor = durability < 96;
+    const showSevere = durability < 68;
+    for (const m of this.minorDamageMeshes) m.visible = showMinor;
+    for (const m of this.severeDamageMeshes) m.visible = showSevere;
+    if (this.repairBeacon) this.repairBeacon.visible = showMinor;
   }
 
   private syncFurnitureModels(
@@ -1089,6 +1255,9 @@ export class HomeSimScene {
     if (this.troubleProp) {
       this.interactables.push(this.troubleProp.hitProxy);
     }
+    if (this.repairHitProxy && this.gameState.houseDurability < 96) {
+      this.interactables.push(this.repairHitProxy);
+    }
   }
 
   private spawnBurst(
@@ -1154,12 +1323,17 @@ export class HomeSimScene {
   private afterDraw(cb: () => void) {
     if (this.disposed) return;
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    const sync =
+      typeof gl.fenceSync === 'function'
+        ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+        : null;
     gl.flush();
+    let polls = 0;
     const poll = () => {
       if (this.disposed) return;
-      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-      if (state === gl.UNSIGNALED) {
+      polls++;
+      const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+      if (state === gl.UNSIGNALED && polls < 12) {
         this.frameId = window.setTimeout(poll, 5);
       } else {
         if (sync) gl.deleteSync(sync);
@@ -1184,11 +1358,39 @@ export class HomeSimScene {
       );
       this.camera.lookAt(-1.25, 0.75, 0.2);
       this.tvScreenCtrl.draw(this.elapsedSec, true, false, 2);
+      this.outdoorEnv.update(
+        dt,
+        this.elapsedSec,
+        this.scene,
+        this.dirLight,
+        this.hemiLight,
+        this.windowGlassMat,
+      );
       return;
     }
 
     if (this.screenState === 'paused') {
       return;
+    }
+
+    // Update outdoor 4-season scenery, weather & thunder lightning
+    this.outdoorEnv.update(
+      dt,
+      this.elapsedSec,
+      this.scene,
+      this.dirLight,
+      this.hemiLight,
+      this.windowGlassMat,
+      () => {
+        this.cameraTrauma = 0.45;
+        this.callbacks.onPlaySound('thunder');
+      },
+    );
+
+    if (this.repairBeacon && this.repairBeacon.visible) {
+      this.repairBeacon.rotation.y += dt * 2.2;
+      this.repairBeacon.position.y =
+        1.08 + Math.sin(this.elapsedSec * 3.8) * 0.08;
     }
 
     // Smooth camera preset damping
@@ -1237,6 +1439,13 @@ export class HomeSimScene {
       }
     }
     this.controls.update();
+
+    if (this.cameraTrauma > 0) {
+      this.cameraTrauma = Math.max(0, this.cameraTrauma - dt * 1.4);
+      const shake = this.cameraTrauma * this.cameraTrauma * 0.14;
+      this.camera.position.x += (Math.random() - 0.5) * shake;
+      this.camera.position.y += (Math.random() - 0.5) * shake;
+    }
 
     // Update furniture scale pop-in damping
     for (const model of this.furnitureModels.values()) {
@@ -1288,6 +1497,32 @@ export class HomeSimScene {
           this.callbacks.onInteractionChange('idle', '', 0);
           this.callbacks.onTroubleSolved();
         }
+      }
+    }
+
+    // House repair timer & particles
+    if (this.repairingActive) {
+      this.repairElapsed += dt;
+      const dur = 1.25;
+      const ratio = Math.min(1, this.repairElapsed / dur);
+      if (nowMs - this.lastHudSyncMs > 100) {
+        this.lastHudSyncMs = nowMs;
+        this.callbacks.onInteractionChange('repairing', '집 수리 중...', ratio);
+        this.callbacks.onPlaySound('repairHit', ratio);
+      }
+      if (ratio >= 1) {
+        this.repairingActive = false;
+        this.repairElapsed = 0;
+        this.interactionMode = 'idle';
+        this.spawnBurst(
+          this.repairSpotLocal.x,
+          0.95,
+          this.repairSpotLocal.z,
+          '#38bdf8',
+          24,
+        );
+        this.callbacks.onInteractionChange('idle', '', 0);
+        this.callbacks.onHouseRepaired();
       }
     }
 
@@ -1453,8 +1688,8 @@ export class HomeSimScene {
       this.character.leftArm.rotation.x = -0.35;
       this.character.rightArm.rotation.x = -0.35;
       this.character.shadowDisc.visible = false;
-    } else if (this.fixingActive) {
-      // Rapid fixing arm motion
+    } else if (this.fixingActive || this.repairingActive) {
+      // Rapid fixing / hammering arm motion
       const p = Math.sin(this.elapsedSec * 16) * 0.55;
       this.character.bodyGroup.position.y = 0.03;
       this.character.leftArm.rotation.x = -0.8 + p;
@@ -1508,6 +1743,17 @@ export class HomeSimScene {
       return;
     }
 
+    if (action.type === 'repair') {
+      if (this.gameState.houseDurability < 100) {
+        this.charYaw = -Math.PI / 2;
+        this.repairingActive = true;
+        this.repairElapsed = 0;
+        this.interactionMode = 'repairing';
+        this.callbacks.onInteractionChange('repairing', '집 수리 중...', 0);
+      }
+      return;
+    }
+
     const item = this.gameState.furniture.find((f) => f.id === action.furnitureId);
     if (!item) return;
 
@@ -1554,6 +1800,7 @@ export class HomeSimScene {
     dom.removeEventListener('pointerdown', this.onPointerDown);
     dom.removeEventListener('pointermove', this.onPointerMove);
     dom.removeEventListener('webglcontextlost', this.onContextLost);
+    this.outdoorEnv.dispose();
     this.controls.dispose();
     this.renderer.dispose();
     if (dom.parentElement === this.container) {

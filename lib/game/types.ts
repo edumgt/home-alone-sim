@@ -14,9 +14,42 @@ export type TroubleKind =
   | 'recycling'
   | 'breaker';
 
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
+
+export type WeatherKind = 'clear' | 'rain' | 'typhoon' | 'hail' | 'thunder';
+
 export type GameScreenState = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type InteractionMode = 'idle' | 'sitting' | 'watching_tv' | 'fixing';
+export type InteractionMode =
+  | 'idle'
+  | 'sitting'
+  | 'watching_tv'
+  | 'fixing'
+  | 'repairing';
+
+export interface SeasonSpec {
+  season: Season;
+  label: string;
+  skyColor: string;
+  groundColor: string;
+  foliagePrimary: string;
+  foliageSecondary: string;
+  lightColor: string;
+  ambientSky: string;
+}
+
+export interface WeatherSpec {
+  kind: WeatherKind;
+  label: string;
+  description: string;
+  isDisaster: boolean;
+  damagePerSecond: number;
+  burstDamage: number;
+  durationSec: number;
+  skyDarken: number; // 0..1
+  fogDensity: number;
+  windStrength: number;
+}
 
 export interface FurnitureTierSpec {
   tier: 1 | 2 | 3 | 4;
@@ -89,6 +122,11 @@ export interface GameState {
   penthouseCleared: boolean;
   nextIdCounter: number;
   tutorialStep: 0 | 1 | 2 | 3 | 4; // 0: rest/TV, 1: solve trouble, 2: shop/upgrade, 3: place/move, 4: done
+  season: Season;
+  weather: WeatherKind;
+  houseDurability: number; // 0..100
+  repairsCompleted: number;
+  disastersSurvived: number;
 }
 
 export interface HouseStats {
@@ -99,4 +137,7 @@ export interface HouseStats {
   canMove: boolean;
   scoreProgress: number; // 0..1
   moneyProgress: number; // 0..1
+  repairCost: number;
+  needsRepair: boolean;
+  durabilityPenaltyActive: boolean;
 }

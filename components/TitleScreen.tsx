@@ -129,7 +129,7 @@ export default function TitleScreen({
       {/* Single flat, borderless control hint footer */}
       <div className="relative z-10 px-6 md:px-14 lg:px-20 pb-6">
         <p className="text-xs sm:text-sm text-[#9ca3af] tracking-wide">
-          WASD / 방향키 이동 · 가구 클릭 휴식 &amp; TV 시청 · E / Space 귀찮은 일 해결 · R 가구 회전
+          WASD / 방향키 이동 · 가구 클릭 휴식 &amp; TV · E 귀찮은 일 해결 · F 집 수리 · R 가구 회전
         </p>
       </div>
     </div>

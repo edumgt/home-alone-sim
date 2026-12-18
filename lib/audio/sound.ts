@@ -109,6 +109,53 @@ class SoundManager {
   playError() {
     this.tone(210, 0.12, 'sawtooth', 0.035, 0, 150);
   }
+
+  playDisasterAlert() {
+    this.tone(660, 0.12, 'sawtooth', 0.045, 0, 520);
+    this.tone(520, 0.16, 'sawtooth', 0.045, 0.14, 420);
+  }
+
+  playThunder() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    // Short filtered noise rumble for procedural thunder
+    const sampleRate = ctx.sampleRate;
+    const length = Math.floor(sampleRate * 0.75);
+    const buffer = ctx.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      const env = Math.pow(1 - i / length, 1.5);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(240, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(65, ctx.currentTime + 0.7);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.18, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.75);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start();
+  }
+
+  playRepairHit(progress: number) {
+    const freq = 230 + progress * 160;
+    this.tone(freq, 0.065, 'square', 0.045, 0, freq * 0.65);
+    this.tone(freq * 1.5, 0.04, 'triangle', 0.03, 0.02);
+  }
+
+  playRepairComplete() {
+    this.tone(440, 0.1, 'triangle', 0.065, 0);
+    this.tone(587.33, 0.12, 'triangle', 0.07, 0.08);
+    this.tone(880, 0.2, 'sine', 0.08, 0.17);
+  }
 }
 
 export const soundManager = new SoundManager();

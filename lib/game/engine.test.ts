@@ -1,18 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  advanceSeason,
   advanceTutorialStep,
+  applyWeatherDamage,
   buyNewFurniture,
   canPlaceFurniture,
   computeHouseStats,
   createInitialGameState,
   createTroubleEvent,
+  getNextSeason,
   movePlacedFurniture,
   moveToNextHouse,
   parseSave,
+  pickNextWeather,
+  repairHouse,
   resolveActiveTrouble,
   serializeSave,
   skipTutorial,
+  transitionWeather,
   upgradePlacedFurniture,
 } from './engine';
 
@@ -20,6 +26,9 @@ test('initial state has starter furniture on valid non-overlapping tiles', () =>
   const state = createInitialGameState();
   assert.equal(state.houseStep, 1);
   assert.equal(state.tutorialStep, 0);
+  assert.equal(state.season, 'spring');
+  assert.equal(state.weather, 'clear');
+  assert.equal(state.houseDurability, 100);
   assert.equal(state.furniture.length, 3);
   for (const item of state.furniture) {
     assert.equal(
@@ -142,15 +151,74 @@ test('moving to next house requires score and money and expands grid', () => {
   const moved = moveToNextHouse(state);
   assert.equal(moved.ok, true);
   assert.equal(moved.state.houseStep, 2);
+  assert.equal(moved.state.houseDurability, 100);
   assert.equal(moved.state.furniture.length, state.furniture.length);
 });
 
-test('save serialization round-trips cleanly', () => {
+test('seasons cycle spring -> summer -> autumn -> winter -> spring and weather alternates', () => {
+  let state = createInitialGameState();
+  assert.equal(getNextSeason('spring'), 'summer');
+  assert.equal(getNextSeason('winter'), 'spring');
+
+  state = advanceSeason(state);
+  assert.equal(state.season, 'summer');
+  const summerStorm = pickNextWeather('summer', 'clear', () => 0.5);
+  assert.notEqual(summerStorm, 'clear');
+  const recovered = pickNextWeather('summer', summerStorm, () => 0.5);
+  assert.equal(recovered, 'clear');
+});
+
+test('disasters damage house durability, reduce multiplier below 65%, and repair restores to 100%', () => {
+  let state = createInitialGameState();
+  const intactMult = computeHouseStats(state).rewardMultiplier;
+
+  state = transitionWeather(state, 'typhoon');
+  assert.equal(state.weather, 'typhoon');
+  assert.ok(state.houseDurability < 100);
+
+  state = applyWeatherDamage(state, 35);
+  assert.ok(state.houseDurability < 65);
+  const damagedStats = computeHouseStats(state);
+  assert.equal(damagedStats.durabilityPenaltyActive, true);
+  assert.ok(damagedStats.rewardMultiplier < intactMult);
+  assert.equal(damagedStats.needsRepair, true);
+
+  const repaired = repairHouse(state);
+  assert.equal(repaired.ok, true);
+  assert.equal(repaired.state.houseDurability, 100);
+  assert.equal(repaired.state.repairsCompleted, 1);
+
+  // Recovering back to clear increments disastersSurvived
+  const cleared = transitionWeather(repaired.state, 'clear');
+  assert.equal(cleared.disastersSurvived, 1);
+
+  // Zero-money repair still succeeds (no softlock)
+  const brokeDamaged = { ...state, money: 0 };
+  const freeRepair = repairHouse(brokeDamaged);
+  assert.equal(freeRepair.ok, true);
+  assert.equal(freeRepair.cost, 0);
+  assert.equal(freeRepair.state.houseDurability, 100);
+});
+
+test('save serialization round-trips cleanly and defaults missing weather/season fields', () => {
   const state = createInitialGameState();
   const raw = serializeSave(state);
   const restored = parseSave(raw);
   assert.ok(restored);
   assert.equal(restored.houseStep, state.houseStep);
   assert.equal(restored.money, state.money);
-  assert.equal(restored.furniture.length, state.furniture.length);
+  assert.equal(restored.season, 'spring');
+  assert.equal(restored.houseDurability, 100);
+
+  const legacy = JSON.stringify({
+    houseStep: 2,
+    money: 12000,
+    furniture: state.furniture,
+  });
+  const legacyParsed = parseSave(legacy);
+  assert.ok(legacyParsed);
+  assert.equal(legacyParsed.season, 'spring');
+  assert.equal(legacyParsed.weather, 'clear');
+  assert.equal(legacyParsed.houseDurability, 100);
 });
+

@@ -3,7 +3,11 @@ import {
   FurnitureCategorySpec,
   FurnitureTierSpec,
   HouseStepSpec,
+  Season,
+  SeasonSpec,
   TroubleKind,
+  WeatherKind,
+  WeatherSpec,
 } from './types';
 
 export const FURNITURE_CATALOG: Record<
@@ -520,3 +524,120 @@ export const TROUBLE_TEMPLATES: Record<TroubleKind, TroubleTemplate> = {
     rewardFactor: 1.1,
   },
 };
+
+export const SEASON_ORDER: Season[] = ['spring', 'summer', 'autumn', 'winter'];
+
+export const SEASON_SPECS: Record<Season, SeasonSpec> = {
+  spring: {
+    season: 'spring',
+    label: '봄',
+    skyColor: '#6f9ec4',
+    groundColor: '#6ca65b',
+    foliagePrimary: '#f6a5c0',
+    foliageSecondary: '#86c975',
+    lightColor: '#fff1d9',
+    ambientSky: '#d4ecff',
+  },
+  summer: {
+    season: 'summer',
+    label: '여름',
+    skyColor: '#4e8cc4',
+    groundColor: '#4c8c4a',
+    foliagePrimary: '#2f854e',
+    foliageSecondary: '#4ca662',
+    lightColor: '#fff6d6',
+    ambientSky: '#b8e0ff',
+  },
+  autumn: {
+    season: 'autumn',
+    label: '가을',
+    skyColor: '#a87d61',
+    groundColor: '#9c7c48',
+    foliagePrimary: '#d96b34',
+    foliageSecondary: '#e5a93c',
+    lightColor: '#ffd9b3',
+    ambientSky: '#f5d2b3',
+  },
+  winter: {
+    season: 'winter',
+    label: '겨울',
+    skyColor: '#7a8ea8',
+    groundColor: '#dbe7f2',
+    foliagePrimary: '#d9e7f5',
+    foliageSecondary: '#58786a',
+    lightColor: '#e9f2ff',
+    ambientSky: '#cfe0f5',
+  },
+};
+
+export function getSeasonSpec(season: Season): SeasonSpec {
+  return SEASON_SPECS[season];
+}
+
+export const WEATHER_SPECS: Record<WeatherKind, WeatherSpec> = {
+  clear: {
+    kind: 'clear',
+    label: '맑음',
+    description: '야외 날씨가 평온하고 아늑합니다.',
+    isDisaster: false,
+    damagePerSecond: 0,
+    burstDamage: 0,
+    durationSec: 15,
+    skyDarken: 0,
+    fogDensity: 0.014,
+    windStrength: 0.25,
+  },
+  rain: {
+    kind: 'rain',
+    label: '폭우',
+    description: '거센 빗줄기가 창문과 외벽을 두드립니다.',
+    isDisaster: true,
+    damagePerSecond: 1.6,
+    burstDamage: 8,
+    durationSec: 12,
+    skyDarken: 0.48,
+    fogDensity: 0.024,
+    windStrength: 0.6,
+  },
+  typhoon: {
+    kind: 'typhoon',
+    label: '태풍',
+    description: '강풍과 폭우가 집 외벽에 큰 충격을 줍니다!',
+    isDisaster: true,
+    damagePerSecond: 2.8,
+    burstDamage: 14,
+    durationSec: 11,
+    skyDarken: 0.62,
+    fogDensity: 0.03,
+    windStrength: 1.85,
+  },
+  hail: {
+    kind: 'hail',
+    label: '우박',
+    description: '단단한 우박이 지붕과 창틀을 세차게 때립니다!',
+    isDisaster: true,
+    damagePerSecond: 2.4,
+    burstDamage: 12,
+    durationSec: 10,
+    skyDarken: 0.42,
+    fogDensity: 0.022,
+    windStrength: 0.9,
+  },
+  thunder: {
+    kind: 'thunder',
+    label: '천둥번개',
+    description: '번쩍이는 번개와 천둥이 집의 전기·외벽을 흔듭니다!',
+    isDisaster: true,
+    damagePerSecond: 2.2,
+    burstDamage: 11,
+    durationSec: 11,
+    skyDarken: 0.68,
+    fogDensity: 0.028,
+    windStrength: 1.1,
+  },
+};
+
+export function getWeatherSpec(weather: WeatherKind): WeatherSpec {
+  return WEATHER_SPECS[weather];
+}
+

@@ -8,24 +8,40 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  CloudHail,
+  CloudLightning,
+  CloudRain,
   Compass,
+  Flower2,
+  Hammer,
   Home,
   LayoutGrid,
+  Leaf,
   Pause,
   RotateCw,
   ShoppingBag,
+  Snowflake,
+  Sun,
   Trash2,
   Tv,
   Volume2,
   VolumeX,
+  Wind,
   Wrench,
 } from 'lucide-react';
-import { getHouseStep, getTierSpec } from '@/lib/game/catalog';
+import {
+  getHouseStep,
+  getSeasonSpec,
+  getTierSpec,
+  getWeatherSpec,
+} from '@/lib/game/catalog';
 import {
   FurnitureCategory,
   GameState,
   HouseStats,
   InteractionMode,
+  Season,
+  WeatherKind,
 } from '@/lib/game/types';
 import { CameraPreset } from '@/lib/three/houseScene';
 import ShopDrawer from './ShopDrawer';
@@ -58,6 +74,7 @@ interface GameHudProps {
   onUpgradeFurniture: (furnitureId: string) => void;
   onRelaxTv: () => void;
   onFixTrouble: () => void;
+  onRepairHouse: () => void;
   onMoveHouse: () => void;
   onCycleCamera: () => void;
   onToggleMute: () => void;
@@ -93,6 +110,23 @@ const TUTORIAL_MISSIONS: Array<{
   },
 ];
 
+function SeasonWeatherIcon({
+  season,
+  weather,
+}: {
+  season: Season;
+  weather: WeatherKind;
+}) {
+  if (weather === 'typhoon') return <Wind className="w-3.5 h-3.5 text-[#38bdf8]" />;
+  if (weather === 'rain') return <CloudRain className="w-3.5 h-3.5 text-[#60a5fa]" />;
+  if (weather === 'hail') return <CloudHail className="w-3.5 h-3.5 text-[#bae6fd]" />;
+  if (weather === 'thunder') return <CloudLightning className="w-3.5 h-3.5 text-[#fde047]" />;
+  if (season === 'spring') return <Flower2 className="w-3.5 h-3.5 text-[#f9a8d4]" />;
+  if (season === 'summer') return <Sun className="w-3.5 h-3.5 text-[#fbbf24]" />;
+  if (season === 'autumn') return <Leaf className="w-3.5 h-3.5 text-[#fb923c]" />;
+  return <Snowflake className="w-3.5 h-3.5 text-[#bae6fd]" />;
+}
+
 export default function GameHud({
   gameState,
   stats,
@@ -115,6 +149,7 @@ export default function GameHud({
   onUpgradeFurniture,
   onRelaxTv,
   onFixTrouble,
+  onRepairHouse,
   onMoveHouse,
   onCycleCamera,
   onToggleMute,
@@ -124,6 +159,10 @@ export default function GameHud({
 }: GameHudProps) {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const house = getHouseStep(gameState.houseStep);
+  const seasonSpec = getSeasonSpec(gameState.season);
+  const weatherSpec = getWeatherSpec(gameState.weather);
+  const durabilityPct = Math.round(gameState.houseDurability);
+
   const selectedItem = selectedFurnitureId
     ? gameState.furniture.find((f) => f.id === selectedFurnitureId)
     : null;
@@ -140,7 +179,7 @@ export default function GameHud({
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
-      {/* 3D Projected Trouble Callout (guarded by z in scene) */}
+      {/* 3D Projected Trouble Callout (guarded by z in scene, desktop only) */}
       {floatingMarker && floatingMarker.visible && gameState.activeTrouble && (
         <button
           type="button"
@@ -163,13 +202,29 @@ export default function GameHud({
         <div className="flex flex-col gap-2">
           <div className="flex items-start justify-between gap-2">
             {/* Top-Left Readout */}
-            <div className="pointer-events-auto flex-1 sm:flex-initial rounded-xl border border-white/12 bg-[#161920]/92 px-3.5 py-2.5 sm:px-4 sm:py-3 text-[#f4f1ea] shadow-xl sm:max-w-[330px] min-w-0">
-              <div className="flex items-center gap-1.5 text-xs text-[#b5b0a4]">
-                <span className="font-semibold text-[#fbbf24] whitespace-nowrap">
-                  STEP {house.step}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="truncate">{house.name}</span>
+            <div className="pointer-events-auto flex-1 sm:flex-initial rounded-xl border border-white/12 bg-[#161920]/92 px-3.5 py-2.5 sm:px-4 sm:py-3 text-[#f4f1ea] shadow-xl sm:max-w-[340px] min-w-0">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2 text-xs text-[#b5b0a4]">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-semibold text-[#fbbf24] whitespace-nowrap">
+                    STEP {house.step}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="truncate">{house.name}</span>
+                </div>
+                <div
+                  data-testid="hud-weather"
+                  className={`flex items-center gap-1 whitespace-nowrap shrink-0 font-medium ${
+                    weatherSpec.isDisaster ? 'text-[#7dd3fc]' : 'text-[#d6d3cb]'
+                  }`}
+                >
+                  <SeasonWeatherIcon
+                    season={gameState.season}
+                    weather={gameState.weather}
+                  />
+                  <span>
+                    {seasonSpec.label} · {weatherSpec.label}
+                  </span>
+                </div>
               </div>
 
               <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
@@ -184,6 +239,46 @@ export default function GameHud({
                   className="text-[11px] sm:text-xs font-medium text-[#93c5fd] tabular-nums whitespace-nowrap"
                 >
                   인테리어 {stats.interiorScore}점 (x{stats.rewardMultiplier})
+                  {stats.durabilityPenaltyActive ? ' · 피해' : ''}
+                </div>
+              </div>
+
+              {/* House Durability & Repair Meter */}
+              <div className="mt-2">
+                <div className="flex items-center justify-between text-[11px] gap-2">
+                  <span
+                    data-testid="hud-durability"
+                    className={`font-medium tabular-nums ${
+                      durabilityPct < 65
+                        ? 'text-[#f87171]'
+                        : durabilityPct < 96
+                          ? 'text-[#fbbf24]'
+                          : 'text-[#94a3b8]'
+                    }`}
+                  >
+                    집 내구도 {durabilityPct}%
+                  </span>
+                  {stats.needsRepair && interactionMode !== 'repairing' && (
+                    <button
+                      type="button"
+                      onClick={onRepairHouse}
+                      className="text-[#38bdf8] hover:text-[#7dd3fc] font-semibold underline cursor-pointer whitespace-nowrap"
+                    >
+                      수리 [F] (₩{stats.repairCost.toLocaleString()})
+                    </button>
+                  )}
+                </div>
+                <div className="mt-1 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      durabilityPct < 65
+                        ? 'bg-[#ef4444]'
+                        : durabilityPct < 96
+                          ? 'bg-[#f59e0b]'
+                          : 'bg-[#38bdf8]'
+                    }`}
+                    style={{ width: `${durabilityPct}%` }}
+                  />
                 </div>
               </div>
 
@@ -210,7 +305,7 @@ export default function GameHud({
                 </div>
               ) : (
                 <div className="mt-2 text-xs text-[#34d399] font-medium">
-                  최고 등급 펜트하우스 달성 · 해결한 일 {gameState.troublesSolved}건
+                  최고 등급 펜트하우스 달성 · 해결 {gameState.troublesSolved}건
                 </div>
               )}
             </div>
@@ -368,8 +463,52 @@ export default function GameHud({
             </button>
           </div>
 
-          {/* Active Trouble Alert or Cozy Status */}
-          {gameState.activeTrouble ? (
+          {/* Active Disaster Banner */}
+          {weatherSpec.isDisaster && (
+            <div
+              data-testid="disaster-alert"
+              className="pointer-events-auto w-full sm:w-[310px] rounded-xl border border-[#38bdf8]/45 bg-[#121e2b]/95 px-3 py-2.5 text-[#f4f1ea] shadow-xl"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#7dd3fc]">
+                  <SeasonWeatherIcon
+                    season={gameState.season}
+                    weather={gameState.weather}
+                  />
+                  <span>
+                    {seasonSpec.label} {weatherSpec.label} 경보
+                  </span>
+                </span>
+                <span className="text-[#fbbf24] font-medium tabular-nums">
+                  내구도 {durabilityPct}%
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-[#cbd5e1] leading-snug">
+                {weatherSpec.description}
+              </p>
+            </div>
+          )}
+
+          {/* Active Repair Progress or Trouble Alert or Cozy Status */}
+          {interactionMode === 'repairing' ? (
+            <div className="pointer-events-auto w-full sm:w-[310px] rounded-xl border border-[#38bdf8]/45 bg-[#152230]/95 p-3 text-[#f4f1ea] shadow-xl">
+              <div className="flex items-center justify-between text-xs text-[#7dd3fc] mb-1.5 font-semibold">
+                <span className="inline-flex items-center gap-1.5">
+                  <Hammer className="w-3.5 h-3.5" />
+                  <span>집 외벽 &amp; 누수 수리 중...</span>
+                </span>
+                <span className="tabular-nums">
+                  {Math.round(fixProgress * 100)}%
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-[#38bdf8] transition-all duration-100"
+                  style={{ width: `${Math.round(fixProgress * 100)}%` }}
+                />
+              </div>
+            </div>
+          ) : gameState.activeTrouble ? (
             <div className="pointer-events-auto w-full sm:w-[310px] rounded-xl border border-[#f59e0b]/45 bg-[#211d16]/95 p-3 text-[#f4f1ea] shadow-xl">
               <div className="flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-[#fbbf24] shrink-0 mt-0.5" />
@@ -520,11 +659,11 @@ export default function GameHud({
 
         {/* Unified Bottom Dock */}
         {!dockCollapsed && (
-          <div className="pointer-events-auto w-full max-w-[780px] rounded-xl border border-white/14 bg-[#161920]/95 p-2 shadow-2xl flex flex-wrap sm:flex-nowrap items-center justify-center gap-2">
+          <div className="pointer-events-auto w-full max-w-[880px] rounded-xl border border-white/14 bg-[#161920]/95 p-2 shadow-2xl flex flex-wrap sm:flex-nowrap items-center justify-center gap-2">
             <button
               type="button"
               onClick={onTogglePlacement}
-              className={`flex-1 min-w-[120px] inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 placementMode
                   ? 'bg-[#38bdf8] text-[#0f172a]'
                   : 'bg-[#232732] hover:bg-[#2d3240] text-[#f4f1ea]'
@@ -537,7 +676,7 @@ export default function GameHud({
             <button
               type="button"
               onClick={onToggleShop}
-              className={`flex-1 min-w-[120px] inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 shopOpen
                   ? 'bg-[#f59e0b] text-[#14161b]'
                   : 'bg-[#232732] hover:bg-[#2d3240] text-[#f4f1ea]'
@@ -550,10 +689,28 @@ export default function GameHud({
             <button
               type="button"
               onClick={onRelaxTv}
-              className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg bg-[#232732] hover:bg-[#2d3240] text-[#f4f1ea] text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-[#232732] hover:bg-[#2d3240] text-[#f4f1ea] text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
               <Tv className="w-4 h-4 text-[#93c5fd]" />
               <span>소파 &amp; TV 휴식</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onRepairHouse}
+              disabled={!stats.needsRepair}
+              className={`flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                stats.needsRepair
+                  ? 'bg-[#0284c7] hover:bg-[#0ea5e9] text-white cursor-pointer shadow-lg'
+                  : 'bg-[#1d2029] text-[#788091] border border-white/5 cursor-not-allowed'
+              }`}
+            >
+              <Hammer className="w-4 h-4" />
+              <span>
+                {stats.needsRepair
+                  ? `집 수리 (₩${stats.repairCost.toLocaleString()})`
+                  : '집 상태 양호'}
+              </span>
             </button>
 
             {stats.nextStep && (
@@ -561,7 +718,7 @@ export default function GameHud({
                 type="button"
                 onClick={onMoveHouse}
                 disabled={!stats.canMove}
-                className={`flex-1 min-w-[136px] inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                className={`flex-1 min-w-[124px] inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
                   stats.canMove
                     ? 'bg-[#22c55e] hover:bg-[#4ade80] text-[#0f172a] cursor-pointer shadow-lg'
                     : 'bg-[#1d2029] text-[#788091] border border-white/5 cursor-not-allowed'

@@ -1,17 +1,21 @@
 import {
   FURNITURE_CATALOG,
   HOUSE_STEPS,
+  SEASON_ORDER,
   TROUBLE_TEMPLATES,
   getHouseStep,
   getTierSpec,
+  getWeatherSpec,
 } from './catalog';
 import {
   FurnitureCategory,
   GameState,
   HouseStats,
   PlacedFurniture,
+  Season,
   TroubleEvent,
   TroubleKind,
+  WeatherKind,
 } from './types';
 
 export function getOrientedFootprint(
@@ -108,6 +112,13 @@ export function findFreeGridSpot(
   return null;
 }
 
+export function computeRepairCost(state: GameState): number {
+  const missing = Math.max(0, 100 - Math.round(state.houseDurability));
+  if (missing <= 0) return 0;
+  const nominal = Math.round(missing * (110 + state.houseStep * 50));
+  return Math.min(Math.max(0, state.money), nominal);
+}
+
 export function computeHouseStats(state: GameState): HouseStats {
   let interiorScore = 0;
   let passiveTickIncome = 0;
@@ -118,7 +129,11 @@ export function computeHouseStats(state: GameState): HouseStats {
     passiveTickIncome += Math.round(spec.passiveBonus * 0.35);
   }
 
-  const rewardMultiplier = Number((1 + interiorScore * 0.0085).toFixed(2));
+  const durabilityPenaltyActive = state.houseDurability < 65;
+  const baseMultiplier = 1 + interiorScore * 0.0085;
+  const rewardMultiplier = Number(
+    (durabilityPenaltyActive ? baseMultiplier * 0.85 : baseMultiplier).toFixed(2),
+  );
   const nextStep =
     state.houseStep < HOUSE_STEPS.length
       ? getHouseStep(state.houseStep + 1)
@@ -136,6 +151,9 @@ export function computeHouseStats(state: GameState): HouseStats {
     ? Math.min(1, state.money / Math.max(1, nextStep.moveCost))
     : 1;
 
+  const repairCost = computeRepairCost(state);
+  const needsRepair = state.houseDurability < 100;
+
   return {
     interiorScore,
     rewardMultiplier,
@@ -144,6 +162,9 @@ export function computeHouseStats(state: GameState): HouseStats {
     canMove,
     scoreProgress,
     moneyProgress,
+    repairCost,
+    needsRepair,
+    durabilityPenaltyActive,
   };
 }
 
@@ -185,6 +206,11 @@ export function createInitialGameState(): GameState {
     penthouseCleared: false,
     nextIdCounter: 4,
     tutorialStep: 0,
+    season: 'spring',
+    weather: 'clear',
+    houseDurability: 100,
+    repairsCompleted: 0,
+    disastersSurvived: 0,
   };
 }
 
@@ -523,6 +549,109 @@ export function moveToNextHouse(state: GameState): {
       furniture: relocated,
       activeTrouble: null,
       penthouseCleared: next.step === 4,
+      houseDurability: 100,
+    },
+  };
+}
+
+export function getNextSeason(current: Season): Season {
+  const idx = SEASON_ORDER.indexOf(current);
+  return SEASON_ORDER[(idx + 1) % SEASON_ORDER.length];
+}
+
+export function advanceSeason(state: GameState): GameState {
+  return {
+    ...state,
+    season: getNextSeason(state.season),
+  };
+}
+
+const SEASON_WEATHER_POOLS: Record<Season, WeatherKind[]> = {
+  spring: ['clear', 'rain', 'hail', 'rain', 'thunder'],
+  summer: ['clear', 'rain', 'typhoon', 'thunder', 'typhoon'],
+  autumn: ['clear', 'rain', 'typhoon', 'hail', 'clear'],
+  winter: ['clear', 'hail', 'thunder', 'hail', 'rain'],
+};
+
+export function pickNextWeather(
+  season: Season,
+  currentWeather: WeatherKind,
+  rng: () => number = Math.random,
+): WeatherKind {
+  // Always cycle back to clear after a disaster so the player gets breathing room
+  if (currentWeather !== 'clear') {
+    return 'clear';
+  }
+  const disasters = SEASON_WEATHER_POOLS[season].filter((w) => w !== 'clear');
+  if (disasters.length === 0) return 'rain';
+  return disasters[Math.floor(rng() * disasters.length)];
+}
+
+export function applyWeatherDamage(
+  state: GameState,
+  damage: number,
+): GameState {
+  if (damage <= 0) return state;
+  const nextDurability = Math.max(
+    10,
+    Math.min(100, Math.round((state.houseDurability - damage) * 10) / 10),
+  );
+  if (nextDurability === state.houseDurability) return state;
+  return {
+    ...state,
+    houseDurability: nextDurability,
+  };
+}
+
+export function transitionWeather(
+  state: GameState,
+  nextWeather: WeatherKind,
+): GameState {
+  const prevSpec = getWeatherSpec(state.weather);
+  const nextSpec = getWeatherSpec(nextWeather);
+  const survivedIncrement =
+    prevSpec.isDisaster && !nextSpec.isDisaster ? 1 : 0;
+
+  let nextState: GameState = {
+    ...state,
+    weather: nextWeather,
+    disastersSurvived: state.disastersSurvived + survivedIncrement,
+  };
+
+  if (nextSpec.isDisaster && nextSpec.burstDamage > 0) {
+    nextState = applyWeatherDamage(nextState, nextSpec.burstDamage);
+  }
+  return nextState;
+}
+
+export function repairHouse(state: GameState): {
+  ok: boolean;
+  state: GameState;
+  cost: number;
+  restored: number;
+  reason?: string;
+} {
+  const missing = Math.max(0, 100 - Math.round(state.houseDurability));
+  if (missing <= 0) {
+    return {
+      ok: false,
+      state,
+      cost: 0,
+      restored: 0,
+      reason: '집 상태가 이미 완벽합니다!',
+    };
+  }
+
+  const cost = computeRepairCost(state);
+  return {
+    ok: true,
+    cost,
+    restored: missing,
+    state: {
+      ...state,
+      money: Math.max(0, state.money - cost),
+      houseDurability: 100,
+      repairsCompleted: state.repairsCompleted + 1,
     },
   };
 }
@@ -546,6 +675,27 @@ export function parseSave(raw: string | null): GameState | null {
     ) {
       return null;
     }
+    const validSeasons: Season[] = ['spring', 'summer', 'autumn', 'winter'];
+    const validWeather: WeatherKind[] = [
+      'clear',
+      'rain',
+      'typhoon',
+      'hail',
+      'thunder',
+    ];
+    const season: Season =
+      parsed.season && validSeasons.includes(parsed.season)
+        ? parsed.season
+        : 'spring';
+    const weather: WeatherKind =
+      parsed.weather && validWeather.includes(parsed.weather)
+        ? parsed.weather
+        : 'clear';
+    const houseDurability =
+      typeof parsed.houseDurability === 'number'
+        ? Math.max(10, Math.min(100, parsed.houseDurability))
+        : 100;
+
     return {
       houseStep: parsed.houseStep as 1 | 2 | 3 | 4,
       money: Math.max(0, Math.round(parsed.money)),
@@ -561,6 +711,14 @@ export function parseSave(raw: string | null): GameState | null {
         parsed.tutorialStep <= 4
           ? (parsed.tutorialStep as 0 | 1 | 2 | 3 | 4)
           : 4,
+      season,
+      weather,
+      houseDurability,
+      repairsCompleted: Math.max(0, Math.round(parsed.repairsCompleted ?? 0)),
+      disastersSurvived: Math.max(
+        0,
+        Math.round(parsed.disastersSurvived ?? 0),
+      ),
     };
   } catch {
     return null;

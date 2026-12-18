@@ -2,10 +2,12 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundManager } from '@/lib/audio/sound';
-import { getHouseStep, getTierSpec } from '@/lib/game/catalog';
+import { getHouseStep, getSeasonSpec, getTierSpec, getWeatherSpec } from '@/lib/game/catalog';
 import {
   SAVE_STORAGE_KEY,
+  advanceSeason,
   advanceTutorialStep,
+  applyWeatherDamage,
   buyNewFurniture,
   computeHouseStats,
   createInitialGameState,
@@ -13,10 +15,13 @@ import {
   movePlacedFurniture,
   moveToNextHouse,
   parseSave,
+  pickNextWeather,
+  repairHouse,
   resolveActiveTrouble,
   sellPlacedFurniture,
   serializeSave,
   skipTutorial,
+  transitionWeather,
   upgradePlacedFurniture,
 } from '@/lib/game/engine';
 import {
@@ -24,6 +29,8 @@ import {
   GameScreenState,
   GameState,
   InteractionMode,
+  Season,
+  WeatherKind,
 } from '@/lib/game/types';
 import { CameraPreset, HomeSimScene } from '@/lib/three/houseScene';
 import GameHud from './GameHud';
@@ -107,10 +114,13 @@ export default function HomeGame() {
     }
   }, [gameState, screenState]);
 
-  // Load saved game + ?autostart=1 support on mount
+  // Load saved game + ?autostart=1 (& optional initial season/weather/durability params) on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const shouldAutostart = params.get('autostart') === '1';
+    const paramSeason = params.get('season') as Season | null;
+    const paramWeather = params.get('weather') as WeatherKind | null;
+    const paramDurability = params.get('durability');
 
     let parsed: GameState | null = null;
     try {
@@ -126,7 +136,47 @@ export default function HomeGame() {
 
     Promise.resolve().then(() => {
       if (parsed) setSavedPreview(parsed);
-      if (shouldAutostart) setScreenState('playing');
+      if (shouldAutostart) {
+        if (
+          paramSeason &&
+          (['spring', 'summer', 'autumn', 'winter'] as Season[]).includes(paramSeason)
+        ) {
+          setGameState((prev) => ({
+            ...prev,
+            season: paramSeason,
+            weather:
+              paramWeather &&
+              (['clear', 'rain', 'typhoon', 'hail', 'thunder'] as WeatherKind[]).includes(
+                paramWeather,
+              )
+                ? paramWeather
+                : prev.weather,
+            houseDurability:
+              paramDurability !== null && !Number.isNaN(Number(paramDurability))
+                ? Math.max(10, Math.min(100, Number(paramDurability)))
+                : prev.houseDurability,
+          }));
+        } else if (
+          paramWeather ||
+          (paramDurability !== null && !Number.isNaN(Number(paramDurability)))
+        ) {
+          setGameState((prev) => ({
+            ...prev,
+            weather:
+              paramWeather &&
+              (['clear', 'rain', 'typhoon', 'hail', 'thunder'] as WeatherKind[]).includes(
+                paramWeather,
+              )
+                ? paramWeather
+                : prev.weather,
+            houseDurability:
+              paramDurability !== null && !Number.isNaN(Number(paramDurability))
+                ? Math.max(10, Math.min(100, Number(paramDurability)))
+                : prev.houseDurability,
+          }));
+        }
+        setScreenState('playing');
+      }
     });
   }, []);
 
@@ -146,6 +196,21 @@ export default function HomeGame() {
       setGameState(nextState);
       soundManager.playReward();
       pushToast(`해결 완료! +₩${res.earned.toLocaleString()}`, 'green');
+    }
+  }, [pushToast]);
+
+  const handleSceneHouseRepaired = useCallback(() => {
+    const res = repairHouse(stateRef.current);
+    if (res.ok) {
+      stateRef.current = res.state;
+      setGameState(res.state);
+      soundManager.playRepairComplete();
+      pushToast(
+        res.cost > 0
+          ? `집 수리 완료! (-₩${res.cost.toLocaleString()})`
+          : '응급 자가 수리 완료! 내구도 100%',
+        'green',
+      );
     }
   }, [pushToast]);
 
@@ -191,6 +256,7 @@ export default function HomeGame() {
 
     const scene = new HomeSimScene(container, stateRef.current, {
       onTroubleSolved: handleSceneTroubleSolved,
+      onHouseRepaired: handleSceneHouseRepaired,
       onPassiveCozyTick: handleScenePassiveCozyTick,
       onSelectFurniture: (id) => setSelectedFurnitureId(id),
       onMoveFurniture: handleSceneMoveFurniture,
@@ -220,6 +286,8 @@ export default function HomeGame() {
         else if (kind === 'tv') soundManager.playTvToggle(arg === 1);
         else if (kind === 'fixTick') soundManager.playFixTick(arg ?? 0);
         else if (kind === 'error') soundManager.playError();
+        else if (kind === 'thunder') soundManager.playThunder();
+        else if (kind === 'repairHit') soundManager.playRepairHit(arg ?? 0);
       },
     });
 
@@ -231,6 +299,7 @@ export default function HomeGame() {
       sceneRef.current = null;
     };
   }, [
+    handleSceneHouseRepaired,
     handleSceneMoveFurniture,
     handleScenePassiveCozyTick,
     handleSceneTroubleSolved,
@@ -281,6 +350,57 @@ export default function HomeGame() {
     gameState.troublesSolved,
     interactionMode,
   ]);
+
+  // 4-Season cycle timer while playing (24s per season)
+  useEffect(() => {
+    if (screenState !== 'playing') return;
+    const timer = window.setInterval(() => {
+      const next = advanceSeason(stateRef.current);
+      stateRef.current = next;
+      setGameState(next);
+      const spec = getSeasonSpec(next.season);
+      pushToast(`계절이 ${spec.label}(으)로 바뀌었습니다`, 'gold');
+    }, 24000);
+    return () => window.clearInterval(timer);
+  }, [screenState, pushToast]);
+
+  // Weather & natural disaster cycle while playing
+  useEffect(() => {
+    if (screenState !== 'playing') return;
+    const currentSpec = getWeatherSpec(gameState.weather);
+    const delayMs = currentSpec.durationSec * 1000;
+
+    const timer = window.setTimeout(() => {
+      const cur = stateRef.current;
+      const nextWeather = pickNextWeather(cur.season, cur.weather);
+      const next = transitionWeather(cur, nextWeather);
+      stateRef.current = next;
+      setGameState(next);
+
+      const nextSpec = getWeatherSpec(nextWeather);
+      if (nextSpec.isDisaster) {
+        soundManager.playDisasterAlert();
+        pushToast(`자연재해 발생: ${nextSpec.label}! 집 내구도를 확인하세요`, 'red');
+      } else {
+        pushToast('날씨가 맑게 개었습니다', 'green');
+      }
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+  }, [screenState, gameState.weather, pushToast]);
+
+  // Continuous mild structural wear during active natural disasters
+  useEffect(() => {
+    if (screenState !== 'playing') return;
+    const wSpec = getWeatherSpec(gameState.weather);
+    if (!wSpec.isDisaster || wSpec.damagePerSecond <= 0) return;
+
+    const timer = window.setInterval(() => {
+      setGameState((prev) => applyWeatherDamage(prev, wSpec.damagePerSecond * 2));
+    }, 2000);
+
+    return () => window.clearInterval(timer);
+  }, [screenState, gameState.weather]);
 
   const startNewGame = useCallback(() => {
     const fresh = createInitialGameState();
@@ -501,6 +621,11 @@ export default function HomeGame() {
             setPlacementMode(false);
             setShopOpen(false);
             sceneRef.current?.commandFixActiveTrouble();
+          }}
+          onRepairHouse={() => {
+            setPlacementMode(false);
+            setShopOpen(false);
+            sceneRef.current?.commandRepairHouse();
           }}
           onMoveHouse={handleMoveHouse}
           onCycleCamera={handleCycleCamera}

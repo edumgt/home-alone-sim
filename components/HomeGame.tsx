@@ -2,13 +2,22 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundManager } from '@/lib/audio/sound';
-import { getHouseStep, getSeasonSpec, getTierSpec, getWeatherSpec } from '@/lib/game/catalog';
+import {
+  DEFAULT_CHARACTER_PROFILE,
+  getHouseStep,
+  getSeasonSpec,
+  getTierSpec,
+  getWeatherSpec,
+  getWorkoutSpec,
+} from '@/lib/game/catalog';
 import {
   SAVE_STORAGE_KEY,
   advanceSeason,
   advanceTutorialStep,
   applyWeatherDamage,
   buyNewFurniture,
+  canStartWorkout,
+  completeWorkout,
   computeHouseStats,
   createInitialGameState,
   createTroubleEvent,
@@ -16,6 +25,7 @@ import {
   moveToNextHouse,
   parseSave,
   pickNextWeather,
+  recoverEnergy,
   repairHouse,
   resolveActiveTrouble,
   sellPlacedFurniture,
@@ -25,13 +35,16 @@ import {
   upgradePlacedFurniture,
 } from '@/lib/game/engine';
 import {
+  CharacterProfile,
   FurnitureCategory,
   GameScreenState,
   GameState,
   InteractionMode,
   Season,
   WeatherKind,
+  WorkoutKind,
 } from '@/lib/game/types';
+import { CharacterPoseKind } from '@/lib/three/characterModel';
 import { CameraPreset, HomeSimScene } from '@/lib/three/houseScene';
 import GameHud from './GameHud';
 import ManualModal from './ManualModal';
@@ -59,9 +72,16 @@ export default function HomeGame() {
     null,
   );
   const [shopOpen, setShopOpen] = useState(false);
+  const [workoutOpen, setWorkoutOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('default');
+
+  const [selectedProfile, setSelectedProfile] = useState<CharacterProfile>(() => ({
+    ...DEFAULT_CHARACTER_PROFILE,
+  }));
+  const [setupExpanded, setSetupExpanded] = useState(false);
+  const [previewPose, setPreviewPose] = useState<CharacterPoseKind>('idle');
 
   const [interactionMode, setInteractionMode] =
     useState<InteractionMode>('idle');
@@ -121,6 +141,9 @@ export default function HomeGame() {
     const paramSeason = params.get('season') as Season | null;
     const paramWeather = params.get('weather') as WeatherKind | null;
     const paramDurability = params.get('durability');
+    const paramSetup = params.get('setup') === '1';
+    const paramPose = params.get('pose') as WorkoutKind | 'idle' | null;
+    const paramWorkout = params.get('workout') as WorkoutKind | null;
 
     let parsed: GameState | null = null;
     try {
@@ -135,7 +158,21 @@ export default function HomeGame() {
     }
 
     Promise.resolve().then(() => {
-      if (parsed) setSavedPreview(parsed);
+      if (parsed) {
+        setSavedPreview(parsed);
+        setSelectedProfile({ ...parsed.character });
+      }
+      if (paramSetup) {
+        setSetupExpanded(true);
+      }
+      if (
+        paramPose &&
+        (['idle', 'squat', 'pushup', 'dumbbell', 'jumping_jack'] as string[]).includes(
+          paramPose,
+        )
+      ) {
+        setPreviewPose(paramPose as CharacterPoseKind);
+      }
       if (shouldAutostart) {
         if (
           paramSeason &&
@@ -176,6 +213,16 @@ export default function HomeGame() {
           }));
         }
         setScreenState('playing');
+        if (
+          paramWorkout &&
+          (['squat', 'pushup', 'dumbbell', 'jumping_jack'] as string[]).includes(
+            paramWorkout,
+          )
+        ) {
+          window.setTimeout(() => {
+            sceneRef.current?.commandStartWorkout(paramWorkout);
+          }, 250);
+        }
       }
     });
   }, []);
@@ -213,6 +260,25 @@ export default function HomeGame() {
       );
     }
   }, [pushToast]);
+
+  const handleSceneWorkoutCompleted = useCallback(
+    (kind: WorkoutKind) => {
+      const spec = getWorkoutSpec(kind);
+      const res = completeWorkout(stateRef.current, kind);
+      if (res.ok) {
+        stateRef.current = res.state;
+        setGameState(res.state);
+        soundManager.playWorkoutComplete(res.leveledUp);
+        pushToast(
+          res.leveledUp
+            ? `오운완 레벨 업! Lv.${res.newLevel} (+₩${res.earned.toLocaleString()})`
+            : `${spec.label} 완료! +${res.xpGain}XP · +₩${res.earned.toLocaleString()}`,
+          res.leveledUp ? 'gold' : 'green',
+        );
+      }
+    },
+    [pushToast],
+  );
 
   const handleScenePassiveCozyTick = useCallback(() => {
     const cur = stateRef.current;
@@ -257,6 +323,7 @@ export default function HomeGame() {
     const scene = new HomeSimScene(container, stateRef.current, {
       onTroubleSolved: handleSceneTroubleSolved,
       onHouseRepaired: handleSceneHouseRepaired,
+      onWorkoutCompleted: handleSceneWorkoutCompleted,
       onPassiveCozyTick: handleScenePassiveCozyTick,
       onSelectFurniture: (id) => setSelectedFurnitureId(id),
       onMoveFurniture: handleSceneMoveFurniture,
@@ -288,6 +355,7 @@ export default function HomeGame() {
         else if (kind === 'error') soundManager.playError();
         else if (kind === 'thunder') soundManager.playThunder();
         else if (kind === 'repairHit') soundManager.playRepairHit(arg ?? 0);
+        else if (kind === 'workoutRep') soundManager.playWorkoutRep(arg ?? 0);
       },
     });
 
@@ -303,6 +371,7 @@ export default function HomeGame() {
     handleSceneMoveFurniture,
     handleScenePassiveCozyTick,
     handleSceneTroubleSolved,
+    handleSceneWorkoutCompleted,
     pushToast,
   ]);
 
@@ -318,6 +387,16 @@ export default function HomeGame() {
   useEffect(() => {
     sceneRef.current?.setPlacementMode(placementMode, selectedFurnitureId);
   }, [placementMode, selectedFurnitureId]);
+
+  useEffect(() => {
+    if (screenState === 'title') {
+      sceneRef.current?.setPreviewCharacter(
+        selectedProfile,
+        previewPose,
+        setupExpanded || previewPose !== 'idle',
+      );
+    }
+  }, [screenState, selectedProfile, previewPose, setupExpanded]);
 
   // Trouble spawning timer while playing
   useEffect(() => {
@@ -402,12 +481,27 @@ export default function HomeGame() {
     return () => window.clearInterval(timer);
   }, [screenState, gameState.weather]);
 
+  // Gentle energy recovery (faster when resting on sofa / watching TV)
+  useEffect(() => {
+    if (screenState !== 'playing') return;
+    if (interactionMode === 'working_out') return;
+    const rate =
+      interactionMode === 'sitting' || interactionMode === 'watching_tv'
+        ? 8
+        : 2.5;
+    const timer = window.setInterval(() => {
+      setGameState((prev) => recoverEnergy(prev, rate));
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [screenState, interactionMode]);
+
   const startNewGame = useCallback(() => {
-    const fresh = createInitialGameState();
+    const fresh = createInitialGameState(selectedProfile);
     setGameState(fresh);
     setPlacementMode(false);
     setSelectedFurnitureId(null);
     setShopOpen(false);
+    setWorkoutOpen(false);
     setInteractionMode('idle');
     setFixProgress(0);
     setScreenState('playing');
@@ -415,25 +509,30 @@ export default function HomeGame() {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-  }, []);
+  }, [selectedProfile]);
 
   const continueSavedGame = useCallback(() => {
     if (savedPreview) {
-      setGameState(savedPreview);
+      setGameState({ ...savedPreview, character: selectedProfile });
+    } else {
+      setGameState((prev) => ({ ...prev, character: selectedProfile }));
     }
     setPlacementMode(false);
     setShopOpen(false);
+    setWorkoutOpen(false);
     setScreenState('playing');
     document.body.dataset.state = 'playing';
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-  }, [savedPreview]);
+  }, [savedPreview, selectedProfile]);
 
   // Global keyboard shortcuts (Title Enter/Space, Pause Esc/P, Mute M)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (screenStateRef.current === 'title') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           if (savedPreview) continueSavedGame();
@@ -569,6 +668,12 @@ export default function HomeGame() {
         <TitleScreen
           hasSavedGame={savedPreview !== null}
           savedStep={savedPreview?.houseStep ?? 1}
+          selectedProfile={selectedProfile}
+          setupExpanded={setupExpanded}
+          previewPose={previewPose}
+          onSelectProfile={setSelectedProfile}
+          onToggleSetup={() => setSetupExpanded((v) => !v)}
+          onPreviewPoseChange={setPreviewPose}
           onStartNew={startNewGame}
           onContinue={continueSavedGame}
           onOpenManual={() => setManualOpen(true)}
@@ -582,6 +687,7 @@ export default function HomeGame() {
           placementMode={placementMode}
           selectedFurnitureId={selectedFurnitureId}
           shopOpen={shopOpen}
+          workoutOpen={workoutOpen}
           muted={muted}
           cameraPreset={cameraPreset}
           interactionMode={interactionMode}
@@ -591,6 +697,7 @@ export default function HomeGame() {
           toasts={toasts}
           onTogglePlacement={() => {
             setShopOpen(false);
+            setWorkoutOpen(false);
             setPlacementMode((v) => {
               const next = !v;
               if (next && !selectedFurnitureId && gameState.furniture[0]) {
@@ -601,12 +708,31 @@ export default function HomeGame() {
           }}
           onToggleShop={() => {
             setPlacementMode(false);
+            setWorkoutOpen(false);
             setShopOpen((v) => !v);
+          }}
+          onToggleWorkout={() => {
+            setPlacementMode(false);
+            setShopOpen(false);
+            setWorkoutOpen((v) => !v);
+          }}
+          onStartWorkout={(kind) => {
+            const check = canStartWorkout(gameState, kind);
+            if (!check.ok) {
+              soundManager.playError();
+              pushToast(check.reason ?? '체력이 부족합니다.', 'red');
+              return;
+            }
+            setPlacementMode(false);
+            setShopOpen(false);
+            setWorkoutOpen(false);
+            sceneRef.current?.commandStartWorkout(kind);
           }}
           onRotateSelected={() => sceneRef.current?.rotateSelectedFurniture()}
           onSellSelected={handleSellSelected}
           onSelectFurnitureForMove={(id) => {
             setShopOpen(false);
+            setWorkoutOpen(false);
             setPlacementMode(true);
             setSelectedFurnitureId(id);
           }}
@@ -615,16 +741,19 @@ export default function HomeGame() {
           onRelaxTv={() => {
             setPlacementMode(false);
             setShopOpen(false);
+            setWorkoutOpen(false);
             sceneRef.current?.commandRelaxAndWatchTv();
           }}
           onFixTrouble={() => {
             setPlacementMode(false);
             setShopOpen(false);
+            setWorkoutOpen(false);
             sceneRef.current?.commandFixActiveTrouble();
           }}
           onRepairHouse={() => {
             setPlacementMode(false);
             setShopOpen(false);
+            setWorkoutOpen(false);
             sceneRef.current?.commandRepairHouse();
           }}
           onMoveHouse={handleMoveHouse}
@@ -639,10 +768,17 @@ export default function HomeGame() {
       {screenState === 'paused' && (
         <PauseModal
           onResume={() => setScreenState('playing')}
+          onEditCharacter={() => {
+            setSavedPreview(gameState);
+            setSelectedProfile({ ...gameState.character });
+            setSetupExpanded(true);
+            setScreenState('title');
+          }}
           onOpenManual={() => setManualOpen(true)}
           onRestart={startNewGame}
           onToTitle={() => {
             setSavedPreview(gameState);
+            setSetupExpanded(false);
             setScreenState('title');
           }}
         />

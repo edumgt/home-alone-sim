@@ -1,16 +1,22 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { getHouseStep, getTierSpec } from '../game/catalog';
+import { getHouseStep, getTierSpec, getWorkoutSpec } from '../game/catalog';
 import { canPlaceFurniture, getOrientedFootprint } from '../game/engine';
 import {
+  CharacterProfile,
   GameScreenState,
   GameState,
   InteractionMode,
   PlacedFurniture,
   TroubleEvent,
+  WorkoutKind,
 } from '../game/types';
-import { CharacterRig, createCharacterModel } from './characterModel';
+import {
+  CharacterPoseKind,
+  CharacterRig,
+  createCharacterModel,
+} from './characterModel';
 import { BuiltFurnitureModel, buildFurnitureModel } from './furnitureModels';
 import { OutdoorEnvironment } from './outdoorEnvironment';
 import {
@@ -36,6 +42,7 @@ export type CameraPreset = 'default' | 'closeup' | 'top';
 export interface SceneCallbacks {
   onTroubleSolved: () => void;
   onHouseRepaired: () => void;
+  onWorkoutCompleted: (kind: WorkoutKind) => void;
   onPassiveCozyTick: () => void;
   onSelectFurniture: (id: string | null) => void;
   onMoveFurniture: (
@@ -53,7 +60,15 @@ export interface SceneCallbacks {
     troubleScreen: { x: number; y: number; visible: boolean } | null,
   ) => void;
   onPlaySound: (
-    kind: 'step' | 'sit' | 'tv' | 'fixTick' | 'error' | 'thunder' | 'repairHit',
+    kind:
+      | 'step'
+      | 'sit'
+      | 'tv'
+      | 'fixTick'
+      | 'error'
+      | 'thunder'
+      | 'repairHit'
+      | 'workoutRep',
     arg?: number,
   ) => void;
 }
@@ -114,6 +129,10 @@ export class HomeSimScene {
   private walkTarget: THREE.Vector3 | null = null;
   private walkDistAccum = 0;
   private stepSoundCooldown = 0;
+  private lastCharProfileKey = '';
+  private previewPose: CharacterPoseKind = 'idle';
+  private showcaseMode = false;
+  private workoutMat: THREE.Group;
 
   private interactionMode: InteractionMode = 'idle';
   private sittingOnId: string | null = null;
@@ -123,12 +142,15 @@ export class HomeSimScene {
   private fixElapsed = 0;
   private repairingActive = false;
   private repairElapsed = 0;
+  private activeWorkoutKind: WorkoutKind | null = null;
+  private workoutElapsed = 0;
   private cameraTrauma = 0;
   private pendingAction:
     | { type: 'sit'; furnitureId: string }
     | { type: 'tv'; furnitureId: string }
     | { type: 'fix' }
     | { type: 'repair' }
+    | { type: 'workout'; kind: WorkoutKind }
     | null = null;
 
   private tvScreenCtrl: TvScreenController;
@@ -279,9 +301,53 @@ export class HomeSimScene {
     this.placementHighlight.visible = false;
     this.scene.add(this.placementHighlight);
 
-    this.character = createCharacterModel(this.shadowTex);
+    this.character = createCharacterModel(
+      this.shadowTex,
+      initialState.character,
+    );
     this.character.root.position.copy(this.charPos);
     this.scene.add(this.character.root);
+
+    // Rolled-out sleek yoga mat prop for home training (hidden when not training)
+    this.workoutMat = new THREE.Group();
+    const matBase = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 0.022, 1.92),
+      new THREE.MeshStandardMaterial({
+        color: '#0f766e',
+        roughness: 0.88,
+        metalness: 0.02,
+      }),
+    );
+    matBase.position.y = 0.026;
+    matBase.receiveShadow = true;
+    this.workoutMat.add(matBase);
+
+    const matBorder = new THREE.Mesh(
+      new THREE.BoxGeometry(0.96, 0.016, 1.96),
+      new THREE.MeshStandardMaterial({
+        color: '#115e59',
+        roughness: 0.9,
+        metalness: 0.02,
+      }),
+    );
+    matBorder.position.y = 0.022;
+    this.workoutMat.add(matBorder);
+
+    const matRoll = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.068, 0.068, 0.92, 14),
+      new THREE.MeshStandardMaterial({
+        color: '#14b8a6',
+        roughness: 0.82,
+        metalness: 0.04,
+      }),
+    );
+    matRoll.rotation.z = Math.PI / 2;
+    matRoll.position.set(0, 0.072, -0.94);
+    matRoll.castShadow = true;
+    this.workoutMat.add(matRoll);
+
+    this.workoutMat.visible = false;
+    this.scene.add(this.workoutMat);
 
     // Pooled InstancedMesh particles (48)
     const pGeo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
@@ -401,6 +467,11 @@ export class HomeSimScene {
         e.preventDefault();
         this.commandRepairHouse();
       }
+    }
+
+    if (e.code === 'KeyT' && !this.placementMode) {
+      e.preventDefault();
+      this.commandStartWorkout('squat');
     }
 
     if (e.code === 'KeyR' && this.placementMode && this.selectedFurnitureId) {
@@ -585,6 +656,8 @@ export class HomeSimScene {
         this.pendingAction = null;
         this.fixingActive = false;
         this.repairingActive = false;
+        this.activeWorkoutKind = null;
+        this.workoutMat.visible = false;
         this.walkTarget = new THREE.Vector3(pt.x, 0, pt.z);
         this.callbacks.onInteractionChange('idle', '', 0);
       }
@@ -762,6 +835,53 @@ export class HomeSimScene {
     this.interactionMode = 'idle';
     this.sittingOnId = null;
     this.fixingActive = false;
+    this.activeWorkoutKind = null;
+    this.workoutMat.visible = false;
+  }
+
+  public setPreviewCharacter(
+    profile: CharacterProfile,
+    pose: CharacterPoseKind,
+    showcase: boolean,
+  ) {
+    this.previewPose = pose;
+    this.showcaseMode = showcase;
+    const key = JSON.stringify(profile);
+    if (key !== this.lastCharProfileKey) {
+      this.lastCharProfileKey = key;
+      this.character.applyAppearance(profile);
+    }
+  }
+
+  public commandStartWorkout(kind: WorkoutKind) {
+    const spot = this.findWorkoutSpot();
+    this.walkTarget = spot;
+    this.pendingAction = { type: 'workout', kind };
+    this.interactionMode = 'idle';
+    this.sittingOnId = null;
+    this.fixingActive = false;
+    this.repairingActive = false;
+    this.activeWorkoutKind = null;
+    this.workoutMat.visible = false;
+  }
+
+  private findWorkoutSpot(): THREE.Vector3 {
+    // Prefer open front-center spot on rug for clear home training visibility
+    const candidates: Array<[number, number]> = [
+      [1.35, 1.45],
+      [0.0, 1.55],
+      [-1.1, 1.55],
+      [1.6, 0.25],
+    ];
+    const house = getHouseStep(this.gameState.houseStep);
+    const maxX = house.gridW / 2 - 0.85;
+    const maxZ = house.gridD / 2 - 1.05;
+    const [cx, cz] = candidates[0];
+    return new THREE.Vector3(
+      Math.max(-maxX, Math.min(maxX, cx)),
+      0,
+      Math.max(-maxZ, Math.min(maxZ, cz)),
+    );
   }
 
   public triggerUpgradeBurst(furnitureId: string) {
@@ -794,6 +914,11 @@ export class HomeSimScene {
 
     this.outdoorEnv.setEnvironment(nextState.season, nextState.weather);
     this.syncHouseDamageVisuals(nextState.houseDurability);
+    const profileKey = JSON.stringify(nextState.character);
+    if (profileKey !== this.lastCharProfileKey && this.screenState !== 'title') {
+      this.lastCharProfileKey = profileKey;
+      this.character.applyAppearance(nextState.character);
+    }
     this.syncFurnitureModels(
       nextState.furniture,
       nextState.furniture.length > prevFurnitureCount,
@@ -1333,30 +1458,83 @@ export class HomeSimScene {
       if (this.disposed) return;
       polls++;
       const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
-      if (state === gl.UNSIGNALED && polls < 12) {
-        this.frameId = window.setTimeout(poll, 5);
+      if (state === gl.UNSIGNALED && polls < 10) {
+        this.frameId = window.setTimeout(poll, 25);
       } else {
         if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
+        this.frameId = window.setTimeout(cb, 220);
       }
     };
-    this.frameId = window.setTimeout(poll, 5);
+    this.frameId = window.setTimeout(poll, 25);
   }
 
   private updateSimulation(dt: number, nowMs: number) {
     this.elapsedSec += dt;
 
-    // Smooth title screen turntable camera (framed slightly right of center for left title typography)
+    // Smooth title screen turntable or close-up character showcase camera
     if (this.screenState === 'title') {
       const house = getHouseStep(this.gameState.houseStep);
-      const radius = Math.max(house.gridW, house.gridD) * 1.48;
-      const ang = this.elapsedSec * 0.2 + 0.72;
-      this.camera.position.set(
-        Math.cos(ang) * radius,
-        radius * 0.68,
-        Math.sin(ang) * radius,
-      );
-      this.camera.lookAt(-1.25, 0.75, 0.2);
+      const isWorkoutPreview =
+        this.previewPose === 'squat' ||
+        this.previewPose === 'pushup' ||
+        this.previewPose === 'dumbbell' ||
+        this.previewPose === 'jumping_jack';
+
+      this.workoutMat.visible = isWorkoutPreview;
+      if (isWorkoutPreview) {
+        this.workoutMat.position.set(this.charPos.x, 0, this.charPos.z);
+        this.workoutMat.rotation.y = this.character.root.rotation.y;
+      }
+
+      if (this.showcaseMode) {
+        // Close-up flattering framing so character sits clearly on the right half of viewport
+        const targetYaw =
+          this.previewPose === 'pushup'
+            ? 1.18
+            : isWorkoutPreview
+              ? 0.48
+              : 0.35 + Math.sin(this.elapsedSec * 0.55) * 0.22;
+        this.character.root.rotation.y = THREE.MathUtils.damp(
+          this.character.root.rotation.y,
+          targetYaw,
+          6,
+          dt,
+        );
+        this.camera.position.x = THREE.MathUtils.damp(
+          this.camera.position.x,
+          this.charPos.x + 1.15,
+          5.5,
+          dt,
+        );
+        this.camera.position.y = THREE.MathUtils.damp(
+          this.camera.position.y,
+          1.42,
+          5.5,
+          dt,
+        );
+        this.camera.position.z = THREE.MathUtils.damp(
+          this.camera.position.z,
+          this.charPos.z + 3.15,
+          5.5,
+          dt,
+        );
+        this.camera.lookAt(this.charPos.x - 0.72, 0.85, this.charPos.z);
+      } else {
+        const radius = Math.max(house.gridW, house.gridD) * 1.44;
+        const ang = this.elapsedSec * 0.16 + 0.78;
+        this.camera.position.set(
+          Math.cos(ang) * radius,
+          radius * 0.62,
+          Math.sin(ang) * radius,
+        );
+        this.camera.lookAt(-1.25, 0.75, 0.2);
+        this.character.root.rotation.y = Math.atan2(
+          this.camera.position.x - this.charPos.x,
+          this.camera.position.z - this.charPos.z,
+        );
+      }
+
+      this.character.setPose(this.previewPose, this.elapsedSec, 0, dt);
       this.tvScreenCtrl.draw(this.elapsedSec, true, false, 2);
       this.outdoorEnv.update(
         dt,
@@ -1526,6 +1704,34 @@ export class HomeSimScene {
       }
     }
 
+    // Home training workout timer & particles
+    if (this.activeWorkoutKind) {
+      const kind = this.activeWorkoutKind;
+      const spec = getWorkoutSpec(kind);
+      this.workoutElapsed += dt;
+      const ratio = Math.min(1, this.workoutElapsed / spec.durationSec);
+      if (nowMs - this.lastHudSyncMs > 120) {
+        this.lastHudSyncMs = nowMs;
+        this.callbacks.onInteractionChange(
+          'working_out',
+          `${spec.label} 홈트레이닝 중...`,
+          ratio,
+        );
+        if (Math.floor(this.workoutElapsed * 2.5) !== Math.floor((this.workoutElapsed - dt) * 2.5)) {
+          this.callbacks.onPlaySound('workoutRep', ratio);
+        }
+      }
+      if (ratio >= 1) {
+        this.activeWorkoutKind = null;
+        this.workoutElapsed = 0;
+        this.workoutMat.visible = false;
+        this.interactionMode = 'idle';
+        this.spawnBurst(this.charPos.x, 1.1, this.charPos.z, '#14b8a6', 22);
+        this.callbacks.onInteractionChange('idle', '', 0);
+        this.callbacks.onWorkoutCompleted(kind);
+      }
+    }
+
     // Passive cozy income ticks while sitting or watching TV
     if (
       this.interactionMode === 'sitting' ||
@@ -1652,22 +1858,19 @@ export class HomeSimScene {
     while (diff < -Math.PI) diff += Math.PI * 2;
     this.character.root.rotation.y += diff * Math.min(1, dt * 12);
 
-    // Limb pose & gait animation
+    // Articulated limb pose & gait animation
+    let pose: CharacterPoseKind = 'idle';
+    let sitOffsetY = 0.42;
     if (moving) {
       this.walkDistAccum += speed * dt * 3.8;
-      const swing = Math.sin(this.walkDistAccum) * 0.62;
-      this.character.leftLeg.rotation.x = swing;
-      this.character.rightLeg.rotation.x = -swing;
-      this.character.leftArm.rotation.x = -swing * 0.7;
-      this.character.rightArm.rotation.x = swing * 0.7;
-      this.character.bodyGroup.position.y = Math.abs(Math.sin(this.walkDistAccum)) * 0.05;
-      this.character.shadowDisc.visible = true;
-
+      pose = 'walk';
       this.stepSoundCooldown -= dt;
       if (this.stepSoundCooldown <= 0) {
         this.stepSoundCooldown = 0.28;
         this.callbacks.onPlaySound('step');
       }
+    } else if (this.activeWorkoutKind) {
+      pose = this.activeWorkoutKind;
     } else if (
       this.interactionMode === 'sitting' ||
       this.interactionMode === 'watching_tv'
@@ -1676,56 +1879,15 @@ export class HomeSimScene {
         (f) => f.id === this.sittingOnId,
       );
       const spec = seat ? getTierSpec(seat.category, seat.tier) : null;
-      const sitY = spec?.sitOffsetY ? spec.sitOffsetY - 0.34 : 0.08;
-      this.character.bodyGroup.position.y = THREE.MathUtils.damp(
-        this.character.bodyGroup.position.y,
-        sitY,
-        10,
-        dt,
-      );
-      this.character.leftLeg.rotation.x = -1.25;
-      this.character.rightLeg.rotation.x = -1.25;
-      this.character.leftArm.rotation.x = -0.35;
-      this.character.rightArm.rotation.x = -0.35;
-      this.character.shadowDisc.visible = false;
-    } else if (this.fixingActive || this.repairingActive) {
-      // Rapid fixing / hammering arm motion
-      const p = Math.sin(this.elapsedSec * 16) * 0.55;
-      this.character.bodyGroup.position.y = 0.03;
-      this.character.leftArm.rotation.x = -0.8 + p;
-      this.character.rightArm.rotation.x = -0.8 - p;
-      this.character.leftLeg.rotation.x = 0;
-      this.character.rightLeg.rotation.x = 0;
-      this.character.shadowDisc.visible = true;
-    } else {
-      // Cozy idle breathing
-      this.character.bodyGroup.position.y = Math.sin(this.elapsedSec * 2.5) * 0.015;
-      this.character.leftLeg.rotation.x = THREE.MathUtils.damp(
-        this.character.leftLeg.rotation.x,
-        0,
-        10,
-        dt,
-      );
-      this.character.rightLeg.rotation.x = THREE.MathUtils.damp(
-        this.character.rightLeg.rotation.x,
-        0,
-        10,
-        dt,
-      );
-      this.character.leftArm.rotation.x = THREE.MathUtils.damp(
-        this.character.leftArm.rotation.x,
-        0,
-        10,
-        dt,
-      );
-      this.character.rightArm.rotation.x = THREE.MathUtils.damp(
-        this.character.rightArm.rotation.x,
-        0,
-        10,
-        dt,
-      );
-      this.character.shadowDisc.visible = true;
+      sitOffsetY = spec?.sitOffsetY ?? 0.42;
+      pose = this.interactionMode === 'watching_tv' ? 'watch_tv' : 'sit';
+    } else if (this.fixingActive) {
+      pose = 'fix';
+    } else if (this.repairingActive) {
+      pose = 'repair';
     }
+
+    this.character.setPose(pose, this.elapsedSec, this.walkDistAccum, dt, sitOffsetY);
   }
 
   private onArriveAtTarget() {
@@ -1751,6 +1913,23 @@ export class HomeSimScene {
         this.interactionMode = 'repairing';
         this.callbacks.onInteractionChange('repairing', '집 수리 중...', 0);
       }
+      return;
+    }
+
+    if (action.type === 'workout') {
+      const spec = getWorkoutSpec(action.kind);
+      this.charYaw = 0.42;
+      this.activeWorkoutKind = action.kind;
+      this.workoutElapsed = 0;
+      this.interactionMode = 'working_out';
+      this.workoutMat.position.set(this.charPos.x, 0, this.charPos.z);
+      this.workoutMat.rotation.y = this.charYaw;
+      this.workoutMat.visible = true;
+      this.callbacks.onInteractionChange(
+        'working_out',
+        `${spec.label} 홈트레이닝 중...`,
+        0,
+      );
       return;
     }
 
@@ -1800,6 +1979,7 @@ export class HomeSimScene {
     dom.removeEventListener('pointerdown', this.onPointerDown);
     dom.removeEventListener('pointermove', this.onPointerMove);
     dom.removeEventListener('webglcontextlost', this.onContextLost);
+    this.character.dispose();
     this.outdoorEnv.dispose();
     this.controls.dispose();
     this.renderer.dispose();

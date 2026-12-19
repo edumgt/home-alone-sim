@@ -7,6 +7,7 @@ import { GameState } from '@/lib/game/types';
 
 interface PauseModalProps {
   onResume: () => void;
+  onEditCharacter: () => void;
   onOpenManual: () => void;
   onRestart: () => void;
   onToTitle: () => void;
@@ -14,6 +15,7 @@ interface PauseModalProps {
 
 export function PauseModal({
   onResume,
+  onEditCharacter,
   onOpenManual,
   onRestart,
   onToTitle,
@@ -39,6 +41,14 @@ export function PauseModal({
           >
             <Play className="w-4 h-4" />
             <span>계속하기</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onEditCharacter}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#134e4a] hover:bg-[#0f766e] text-[#f0fdfa] border border-[#2dd4bf]/30 text-sm font-medium transition-colors cursor-pointer"
+          >
+            <span>캐릭터 설정 변경</span>
           </button>
 
           <button

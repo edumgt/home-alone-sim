@@ -1,13 +1,19 @@
 import {
+  BodyBuild,
+  CharacterPresetSpec,
   FurnitureCategory,
   FurnitureCategorySpec,
   FurnitureTierSpec,
+  HairStyle,
   HouseStepSpec,
+  OutfitStyle,
   Season,
   SeasonSpec,
   TroubleKind,
   WeatherKind,
   WeatherSpec,
+  WorkoutKind,
+  WorkoutSpec,
 } from './types';
 
 export const FURNITURE_CATALOG: Record<
@@ -640,4 +646,187 @@ export const WEATHER_SPECS: Record<WeatherKind, WeatherSpec> = {
 export function getWeatherSpec(weather: WeatherKind): WeatherSpec {
   return WEATHER_SPECS[weather];
 }
+
+export const HAIR_STYLE_OPTIONS: Array<{ id: HairStyle; label: string }> = [
+  { id: 'short_layered', label: '댄디 숏컷' },
+  { id: 'ponytail', label: '스포티 포니테일' },
+  { id: 'bob', label: '단발 보브' },
+  { id: 'buzz_part', label: '애슬레틱 투블럭' },
+];
+
+export const BODY_BUILD_OPTIONS: Array<{ id: BodyBuild; label: string }> = [
+  { id: 'slim', label: '슬림' },
+  { id: 'athletic', label: '애슬레틱' },
+  { id: 'broad', label: '탄탄함' },
+];
+
+export const OUTFIT_STYLE_OPTIONS: Array<{ id: OutfitStyle; label: string }> = [
+  { id: 'home_casual', label: '홈 캐주얼' },
+  { id: 'athleisure', label: '애슬레저' },
+  { id: 'pro_gym', label: '프로 짐웨어' },
+];
+
+export const SKIN_TONE_SWATCHES: string[] = [
+  '#f7d7c0',
+  '#f1c29b',
+  '#e0a87f',
+  '#c6865c',
+  '#8d5b3c',
+];
+
+export const HAIR_COLOR_SWATCHES: string[] = [
+  '#231f20',
+  '#4a3225',
+  '#7c4d2e',
+  '#b8894f',
+  '#4f6278',
+  '#8d3c42',
+];
+
+export const OUTFIT_TOP_SWATCHES: string[] = [
+  '#e07a5f',
+  '#2563eb',
+  '#0f766e',
+  '#334155',
+  '#be185d',
+  '#d97706',
+  '#f1f5f9',
+];
+
+export const OUTFIT_BOTTOM_SWATCHES: string[] = [
+  '#1e293b',
+  '#334155',
+  '#374151',
+  '#4b5563',
+  '#1f3a5f',
+  '#5c4033',
+];
+
+export const CHARACTER_PRESETS: CharacterPresetSpec[] = [
+  {
+    id: 'minjun',
+    label: '민준',
+    tagline: '올라운드 홈트',
+    profile: {
+      presetId: 'minjun',
+      name: '민준',
+      hairStyle: 'short_layered',
+      hairColor: '#231f20',
+      skinTone: '#f1c29b',
+      topColor: '#e07a5f',
+      bottomColor: '#1e293b',
+      accentColor: '#fbbf24',
+      bodyBuild: 'athletic',
+      outfitStyle: 'athleisure',
+      hasHeadband: false,
+    },
+  },
+  {
+    id: 'seoyeon',
+    label: '서연',
+    tagline: '코어 & 유산소',
+    profile: {
+      presetId: 'seoyeon',
+      name: '서연',
+      hairStyle: 'ponytail',
+      hairColor: '#4a3225',
+      skinTone: '#f7d7c0',
+      topColor: '#0f766e',
+      bottomColor: '#334155',
+      accentColor: '#f472b6',
+      bodyBuild: 'slim',
+      outfitStyle: 'athleisure',
+      hasHeadband: true,
+    },
+  },
+  {
+    id: 'jihoon',
+    label: '지훈',
+    tagline: '파워 웨이트',
+    profile: {
+      presetId: 'jihoon',
+      name: '지훈',
+      hairStyle: 'buzz_part',
+      hairColor: '#231f20',
+      skinTone: '#e0a87f',
+      topColor: '#334155',
+      bottomColor: '#1e293b',
+      accentColor: '#38bdf8',
+      bodyBuild: 'broad',
+      outfitStyle: 'pro_gym',
+      hasHeadband: true,
+    },
+  },
+  {
+    id: 'hayoon',
+    label: '하윤',
+    tagline: '코지 홈라이프',
+    profile: {
+      presetId: 'hayoon',
+      name: '하윤',
+      hairStyle: 'bob',
+      hairColor: '#7c4d2e',
+      skinTone: '#f7d7c0',
+      topColor: '#be185d',
+      bottomColor: '#374151',
+      accentColor: '#fcd34d',
+      bodyBuild: 'slim',
+      outfitStyle: 'home_casual',
+      hasHeadband: false,
+    },
+  },
+];
+
+export const DEFAULT_CHARACTER_PROFILE = CHARACTER_PRESETS[0].profile;
+
+export const WORKOUT_ORDER: WorkoutKind[] = [
+  'squat',
+  'pushup',
+  'dumbbell',
+  'jumping_jack',
+];
+
+export const WORKOUT_SPECS: Record<WorkoutKind, WorkoutSpec> = {
+  squat: {
+    kind: 'squat',
+    label: '스쿼트',
+    description: '하체 코어를 단련하고 체력 레벨을 탄탄하게 올립니다.',
+    durationSec: 2.6,
+    baseReward: 3800,
+    xpGain: 34,
+    energyCost: 14,
+  },
+  pushup: {
+    kind: 'pushup',
+    label: '푸시업',
+    description: '요가 매트 위 상체 집중 루틴으로 높은 경험치를 획득합니다.',
+    durationSec: 2.9,
+    baseReward: 4400,
+    xpGain: 40,
+    energyCost: 17,
+  },
+  dumbbell: {
+    kind: 'dumbbell',
+    label: '덤벨 컬',
+    description: '덤벨을 들고 팔 근력을 키우며 오운완 보너스를 받습니다.',
+    durationSec: 2.7,
+    baseReward: 4100,
+    xpGain: 36,
+    energyCost: 15,
+  },
+  jumping_jack: {
+    kind: 'jumping_jack',
+    label: '점핑잭',
+    description: '신나는 전신 유산소로 빠르게 기분 전환과 보상을 챙깁니다.',
+    durationSec: 2.4,
+    baseReward: 3400,
+    xpGain: 30,
+    energyCost: 12,
+  },
+};
+
+export function getWorkoutSpec(kind: WorkoutKind): WorkoutSpec {
+  return WORKOUT_SPECS[kind];
+}
+
 

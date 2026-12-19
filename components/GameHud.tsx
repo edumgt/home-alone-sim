@@ -12,6 +12,7 @@ import {
   CloudLightning,
   CloudRain,
   Compass,
+  Dumbbell,
   Flower2,
   Hammer,
   Home,
@@ -30,10 +31,12 @@ import {
   Wrench,
 } from 'lucide-react';
 import {
+  WORKOUT_ORDER,
   getHouseStep,
   getSeasonSpec,
   getTierSpec,
   getWeatherSpec,
+  getWorkoutSpec,
 } from '@/lib/game/catalog';
 import {
   FurnitureCategory,
@@ -42,6 +45,7 @@ import {
   InteractionMode,
   Season,
   WeatherKind,
+  WorkoutKind,
 } from '@/lib/game/types';
 import { CameraPreset } from '@/lib/three/houseScene';
 import ShopDrawer from './ShopDrawer';
@@ -58,6 +62,7 @@ interface GameHudProps {
   placementMode: boolean;
   selectedFurnitureId: string | null;
   shopOpen: boolean;
+  workoutOpen: boolean;
   muted: boolean;
   cameraPreset: CameraPreset;
   interactionMode: InteractionMode;
@@ -67,6 +72,8 @@ interface GameHudProps {
   toasts: FloatingToast[];
   onTogglePlacement: () => void;
   onToggleShop: () => void;
+  onToggleWorkout: () => void;
+  onStartWorkout: (kind: WorkoutKind) => void;
   onRotateSelected: () => void;
   onSellSelected: () => void;
   onSelectFurnitureForMove: (id: string) => void;
@@ -133,6 +140,7 @@ export default function GameHud({
   placementMode,
   selectedFurnitureId,
   shopOpen,
+  workoutOpen,
   muted,
   cameraPreset,
   interactionMode,
@@ -142,6 +150,8 @@ export default function GameHud({
   toasts,
   onTogglePlacement,
   onToggleShop,
+  onToggleWorkout,
+  onStartWorkout,
   onRotateSelected,
   onSellSelected,
   onSelectFurnitureForMove,
@@ -162,6 +172,7 @@ export default function GameHud({
   const seasonSpec = getSeasonSpec(gameState.season);
   const weatherSpec = getWeatherSpec(gameState.weather);
   const durabilityPct = Math.round(gameState.houseDurability);
+  const energyPct = Math.round(gameState.energy);
 
   const selectedItem = selectedFurnitureId
     ? gameState.furniture.find((f) => f.id === selectedFurnitureId)
@@ -241,6 +252,24 @@ export default function GameHud({
                   인테리어 {stats.interiorScore}점 (x{stats.rewardMultiplier})
                   {stats.durabilityPenaltyActive ? ' · 피해' : ''}
                 </div>
+              </div>
+
+              {/* Character Identity, Fitness Level & Energy */}
+              <div
+                data-testid="hud-character"
+                className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#cbd5e1]"
+              >
+                <span className="font-semibold text-[#f4f1ea] truncate">
+                  {gameState.character.name} · 홈트 Lv.{gameState.fitnessLevel}
+                </span>
+                <span
+                  data-testid="hud-energy"
+                  className={`tabular-nums whitespace-nowrap font-medium ${
+                    energyPct < 20 ? 'text-[#f87171]' : 'text-[#2dd4bf]'
+                  }`}
+                >
+                  체력 {energyPct}%
+                </span>
               </div>
 
               {/* House Durability & Repair Meter */}
@@ -489,8 +518,29 @@ export default function GameHud({
             </div>
           )}
 
-          {/* Active Repair Progress or Trouble Alert or Cozy Status */}
-          {interactionMode === 'repairing' ? (
+          {/* Active Repair / Workout Progress or Trouble Alert or Cozy Status */}
+          {interactionMode === 'working_out' ? (
+            <div
+              data-testid="workout-progress"
+              className="pointer-events-auto w-full sm:w-[310px] rounded-xl border border-[#2dd4bf]/45 bg-[#122625]/95 p-3 text-[#f4f1ea] shadow-xl"
+            >
+              <div className="flex items-center justify-between text-xs text-[#5eead4] mb-1.5 font-semibold">
+                <span className="inline-flex items-center gap-1.5">
+                  <Dumbbell className="w-3.5 h-3.5" />
+                  <span>{interactionLabel}</span>
+                </span>
+                <span className="tabular-nums">
+                  {Math.round(fixProgress * 100)}%
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-[#14b8a6] transition-all duration-100"
+                  style={{ width: `${Math.round(fixProgress * 100)}%` }}
+                />
+              </div>
+            </div>
+          ) : interactionMode === 'repairing' ? (
             <div className="pointer-events-auto w-full sm:w-[310px] rounded-xl border border-[#38bdf8]/45 bg-[#152230]/95 p-3 text-[#f4f1ea] shadow-xl">
               <div className="flex items-center justify-between text-xs text-[#7dd3fc] mb-1.5 font-semibold">
                 <span className="inline-flex items-center gap-1.5">
@@ -602,6 +652,54 @@ export default function GameHud({
           />
         )}
 
+        {/* Compact Home Training Selector Drawer */}
+        {workoutOpen && !dockCollapsed && (
+          <div
+            data-testid="workout-drawer"
+            className="pointer-events-auto mb-2 w-full max-w-[680px] rounded-xl border border-[#2dd4bf]/40 bg-[#122021]/96 p-3 text-[#f4f1ea] shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2 mb-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-[#5eead4]">
+                <Dumbbell className="w-3.5 h-3.5" />
+                <span>홈트레이닝 메뉴 ({gameState.character.name} · Lv.{gameState.fitnessLevel})</span>
+              </span>
+              <span className="text-[#94a3b8] tabular-nums">
+                체력 {energyPct}% · 보상 배율 +{stats.fitnessBonusPercent}%
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {WORKOUT_ORDER.map((kind) => {
+                const spec = getWorkoutSpec(kind);
+                const disabled = gameState.energy < spec.energyCost;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onStartWorkout(kind)}
+                    className={`rounded-lg border p-2.5 text-left transition-colors ${
+                      disabled
+                        ? 'bg-[#1a2224] border-white/8 text-[#64748b] cursor-not-allowed'
+                        : 'bg-[#183130] hover:bg-[#1f413f] border-[#2dd4bf]/30 text-[#f0fdfa] cursor-pointer'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-xs font-bold">
+                      <span>{spec.label}</span>
+                      <span className="text-[#2dd4bf] tabular-nums">
+                        +{spec.xpGain}XP
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-[10px] text-[#99f6e4]/80 tabular-nums">
+                      <span>+₩{spec.baseReward.toLocaleString()}</span>
+                      <span>-{spec.energyCost}%</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Placement Helper Bar when in Placement Mode */}
         {placementMode && !dockCollapsed && (
           <div className="pointer-events-auto mb-2 px-4 py-2 rounded-xl border border-[#38bdf8]/40 bg-[#15202e]/95 text-[#f4f1ea] flex flex-wrap items-center gap-3 text-xs shadow-xl">
@@ -659,11 +757,11 @@ export default function GameHud({
 
         {/* Unified Bottom Dock */}
         {!dockCollapsed && (
-          <div className="pointer-events-auto w-full max-w-[880px] rounded-xl border border-white/14 bg-[#161920]/95 p-2 shadow-2xl flex flex-wrap sm:flex-nowrap items-center justify-center gap-2">
+          <div className="pointer-events-auto w-full max-w-[960px] rounded-xl border border-white/14 bg-[#161920]/95 p-2 shadow-2xl flex flex-wrap sm:flex-nowrap items-center justify-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={onTogglePlacement}
-              className={`flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`flex-1 min-w-[94px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 placementMode
                   ? 'bg-[#38bdf8] text-[#0f172a]'
                   : 'bg-[#232732] hover:bg-[#2d3240] text-[#f4f1ea]'
@@ -676,7 +774,7 @@ export default function GameHud({
             <button
               type="button"
               onClick={onToggleShop}
-              className={`flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`flex-1 min-w-[94px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 shopOpen
                   ? 'bg-[#f59e0b] text-[#14161b]'
                   : 'bg-[#232732] hover:bg-[#2d3240] text-[#f4f1ea]'
@@ -688,18 +786,31 @@ export default function GameHud({
 
             <button
               type="button"
+              onClick={onToggleWorkout}
+              className={`flex-1 min-w-[88px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                workoutOpen
+                  ? 'bg-[#14b8a6] text-[#091c1a]'
+                  : 'bg-[#232732] hover:bg-[#2d3240] text-[#f4f1ea]'
+              }`}
+            >
+              <Dumbbell className="w-4 h-4 text-[#2dd4bf]" />
+              <span>홈트</span>
+            </button>
+
+            <button
+              type="button"
               onClick={onRelaxTv}
-              className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-[#232732] hover:bg-[#2d3240] text-[#f4f1ea] text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              className="flex-1 min-w-[100px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-lg bg-[#232732] hover:bg-[#2d3240] text-[#f4f1ea] text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
               <Tv className="w-4 h-4 text-[#93c5fd]" />
-              <span>소파 &amp; TV 휴식</span>
+              <span>소파 &amp; TV</span>
             </button>
 
             <button
               type="button"
               onClick={onRepairHouse}
               disabled={!stats.needsRepair}
-              className={`flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+              className={`flex-1 min-w-[102px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
                 stats.needsRepair
                   ? 'bg-[#0284c7] hover:bg-[#0ea5e9] text-white cursor-pointer shadow-lg'
                   : 'bg-[#1d2029] text-[#788091] border border-white/5 cursor-not-allowed'
@@ -708,8 +819,8 @@ export default function GameHud({
               <Hammer className="w-4 h-4" />
               <span>
                 {stats.needsRepair
-                  ? `집 수리 (₩${stats.repairCost.toLocaleString()})`
-                  : '집 상태 양호'}
+                  ? `수리 (₩${stats.repairCost.toLocaleString()})`
+                  : '상태 양호'}
               </span>
             </button>
 
@@ -718,7 +829,7 @@ export default function GameHud({
                 type="button"
                 onClick={onMoveHouse}
                 disabled={!stats.canMove}
-                className={`flex-1 min-w-[124px] inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                className={`flex-1 min-w-[108px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
                   stats.canMove
                     ? 'bg-[#22c55e] hover:bg-[#4ade80] text-[#0f172a] cursor-pointer shadow-lg'
                     : 'bg-[#1d2029] text-[#788091] border border-white/5 cursor-not-allowed'
@@ -727,7 +838,7 @@ export default function GameHud({
                 <Home className="w-4 h-4" />
                 <span>
                   {stats.canMove
-                    ? `STEP ${stats.nextStep.step} 이사하기!`
+                    ? `STEP ${stats.nextStep.step} 이사!`
                     : `이사 (₩${Math.floor(stats.nextStep.moveCost / 1000)}k)`}
                 </span>
               </button>

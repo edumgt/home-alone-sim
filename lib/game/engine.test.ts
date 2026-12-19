@@ -6,6 +6,8 @@ import {
   applyWeatherDamage,
   buyNewFurniture,
   canPlaceFurniture,
+  canStartWorkout,
+  completeWorkout,
   computeHouseStats,
   createInitialGameState,
   createTroubleEvent,
@@ -14,8 +16,10 @@ import {
   moveToNextHouse,
   parseSave,
   pickNextWeather,
+  recoverEnergy,
   repairHouse,
   resolveActiveTrouble,
+  sanitizeCharacterProfile,
   serializeSave,
   skipTutorial,
   transitionWeather,
@@ -220,5 +224,51 @@ test('save serialization round-trips cleanly and defaults missing weather/season
   assert.equal(legacyParsed.season, 'spring');
   assert.equal(legacyParsed.weather, 'clear');
   assert.equal(legacyParsed.houseDurability, 100);
+  assert.equal(legacyParsed.fitnessLevel, 1);
+  assert.equal(legacyParsed.energy, 100);
+  assert.ok(legacyParsed.character.name.length > 0);
 });
+
+test('character profile sanitization handles custom and invalid values safely', () => {
+  const custom = sanitizeCharacterProfile({
+    presetId: 'custom',
+    name: '  태양 홈트러  ',
+    hairStyle: 'ponytail',
+    hairColor: '#4a3225',
+    topColor: 'invalid-color',
+    bodyBuild: 'broad',
+    hasHeadband: true,
+  });
+  assert.equal(custom.name, '태양 홈트러');
+  assert.equal(custom.hairStyle, 'ponytail');
+  assert.equal(custom.bodyBuild, 'broad');
+  assert.equal(custom.hasHeadband, true);
+  assert.match(custom.topColor, /^#[0-9a-fA-F]{6}$/);
+});
+
+test('home training grants XP, levels up fitness, pays rewards, and respects energy', () => {
+  let state = createInitialGameState();
+  const baseMult = computeHouseStats(state).rewardMultiplier;
+
+  assert.equal(canStartWorkout(state, 'squat').ok, true);
+  for (let i = 0; i < 3; i++) {
+    const res = completeWorkout(state, 'pushup'); // 40 XP each -> 120 XP levels up at 100
+    assert.equal(res.ok, true);
+    state = res.state;
+  }
+
+  assert.equal(state.workoutsCompleted, 3);
+  assert.ok(state.fitnessLevel >= 2);
+  assert.ok(state.money > 28000);
+  assert.ok(state.energy < 100);
+  assert.ok(computeHouseStats(state).rewardMultiplier > baseMult);
+
+  const lowEnergy = { ...state, energy: 5 };
+  assert.equal(canStartWorkout(lowEnergy, 'pushup').ok, false);
+
+  const rested = recoverEnergy(lowEnergy, 50);
+  assert.equal(rested.energy, 55);
+  assert.equal(canStartWorkout(rested, 'pushup').ok, true);
+});
+
 

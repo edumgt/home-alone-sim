@@ -25,7 +25,47 @@ export type InteractionMode =
   | 'sitting'
   | 'watching_tv'
   | 'fixing'
-  | 'repairing';
+  | 'repairing'
+  | 'working_out';
+
+export type HairStyle = 'short_layered' | 'ponytail' | 'bob' | 'buzz_part';
+
+export type BodyBuild = 'slim' | 'athletic' | 'broad';
+
+export type OutfitStyle = 'home_casual' | 'athleisure' | 'pro_gym';
+
+export type WorkoutKind = 'squat' | 'pushup' | 'dumbbell' | 'jumping_jack';
+
+export interface CharacterProfile {
+  presetId: string;
+  name: string;
+  hairStyle: HairStyle;
+  hairColor: string;
+  skinTone: string;
+  topColor: string;
+  bottomColor: string;
+  accentColor: string;
+  bodyBuild: BodyBuild;
+  outfitStyle: OutfitStyle;
+  hasHeadband: boolean;
+}
+
+export interface CharacterPresetSpec {
+  id: string;
+  label: string;
+  tagline: string;
+  profile: CharacterProfile;
+}
+
+export interface WorkoutSpec {
+  kind: WorkoutKind;
+  label: string;
+  description: string;
+  durationSec: number;
+  baseReward: number;
+  xpGain: number;
+  energyCost: number;
+}
 
 export interface SeasonSpec {
   season: Season;
@@ -127,6 +167,11 @@ export interface GameState {
   houseDurability: number; // 0..100
   repairsCompleted: number;
   disastersSurvived: number;
+  character: CharacterProfile;
+  fitnessLevel: number;
+  fitnessXp: number;
+  workoutsCompleted: number;
+  energy: number; // 0..100
 }
 
 export interface HouseStats {
@@ -140,4 +185,5 @@ export interface HouseStats {
   repairCost: number;
   needsRepair: boolean;
   durabilityPenaltyActive: boolean;
+  fitnessBonusPercent: number;
 }

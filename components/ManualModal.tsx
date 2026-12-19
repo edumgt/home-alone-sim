@@ -79,6 +79,10 @@ export default function ManualModal({
                 <span className="font-semibold text-[#f7f4ec]">집 수리:</span>{' '}
                 F 키 또는 [집 수리] 버튼 · 손상된 벽 클릭
               </div>
+              <div>
+                <span className="font-semibold text-[#f7f4ec]">홈트레이닝:</span>{' '}
+                T 키 또는 하단 [홈트] 메뉴 (스쿼트·푸시업·덤벨·점핑잭)
+              </div>
             </div>
           </section>
 
@@ -132,11 +136,38 @@ export default function ManualModal({
             </ul>
           </section>
 
-          {/* 5. House Progression */}
+          {/* 5. Character & Home Training */}
+          <section className="rounded-lg border border-white/10 bg-[#20242e] p-4">
+            <div className="flex items-center gap-2 text-[#2dd4bf] font-semibold">
+              <Gamepad2 className="w-4 h-4" />
+              <h3>5. 캐릭터 커스터마이징 &amp; 홈트레이닝</h3>
+            </div>
+            <ul className="mt-2.5 space-y-1.5 text-xs sm:text-sm text-[#d6d3cb] list-disc pl-5">
+              <li>
+                시작 화면에서 4명의 기본 캐릭터를 고르거나{' '}
+                <strong className="text-white">세부 설정</strong>으로 이름, 헤어,
+                체형, 복장, 색상, 헤어밴드를 직접 설정하고 3D 홈트 동작을 미리 볼
+                수 있습니다.
+              </li>
+              <li>
+                게임 중 하단 <strong className="text-white">[홈트]</strong>{' '}
+                메뉴로 <strong className="text-white">스쿼트·푸시업·덤벨 컬·점핑잭</strong>을
+                실행하면 요가 매트와 덤벨이 등장하며 오운완 보상과 체력 경험치를
+                받습니다.
+              </li>
+              <li>
+                체력 레벨이 오를수록 모든 보상 배율이 함께 커지며, 소파나
+                의자에서 휴식하면 <strong className="text-white">체력(에너지)</strong>이
+                빠르게 회복됩니다.
+              </li>
+            </ul>
+          </section>
+
+          {/* 6. House Progression */}
           <section className="rounded-lg border border-white/10 bg-[#20242e] p-4">
             <div className="flex items-center gap-2 text-[#f472b6] font-semibold">
               <Home className="w-4 h-4" />
-              <h3>5. 단계별 집 이사 목표 (STEP 1 ~ 4)</h3>
+              <h3>6. 단계별 집 이사 목표 (STEP 1 ~ 4)</h3>
             </div>
             <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
               {HOUSE_STEPS.map((h) => (

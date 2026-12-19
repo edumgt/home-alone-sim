@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CHARACTER_PROFILE,
   FURNITURE_CATALOG,
   HOUSE_STEPS,
   SEASON_ORDER,
@@ -6,16 +7,22 @@ import {
   getHouseStep,
   getTierSpec,
   getWeatherSpec,
+  getWorkoutSpec,
 } from './catalog';
 import {
+  BodyBuild,
+  CharacterProfile,
   FurnitureCategory,
   GameState,
+  HairStyle,
   HouseStats,
+  OutfitStyle,
   PlacedFurniture,
   Season,
   TroubleEvent,
   TroubleKind,
   WeatherKind,
+  WorkoutKind,
 } from './types';
 
 export function getOrientedFootprint(
@@ -130,7 +137,10 @@ export function computeHouseStats(state: GameState): HouseStats {
   }
 
   const durabilityPenaltyActive = state.houseDurability < 65;
-  const baseMultiplier = 1 + interiorScore * 0.0085;
+  const fitnessLevel = Math.max(1, state.fitnessLevel ?? 1);
+  const fitnessBonusPercent = Math.max(0, (fitnessLevel - 1) * 4);
+  const baseMultiplier =
+    (1 + interiorScore * 0.0085) * (1 + fitnessBonusPercent / 100);
   const rewardMultiplier = Number(
     (durabilityPenaltyActive ? baseMultiplier * 0.85 : baseMultiplier).toFixed(2),
   );
@@ -165,10 +175,13 @@ export function computeHouseStats(state: GameState): HouseStats {
     repairCost,
     needsRepair,
     durabilityPenaltyActive,
+    fitnessBonusPercent,
   };
 }
 
-export function createInitialGameState(): GameState {
+export function createInitialGameState(
+  character?: CharacterProfile,
+): GameState {
   const starterFurniture: PlacedFurniture[] = [
     {
       id: 'f-1',
@@ -211,6 +224,11 @@ export function createInitialGameState(): GameState {
     houseDurability: 100,
     repairsCompleted: 0,
     disastersSurvived: 0,
+    character: sanitizeCharacterProfile(character),
+    fitnessLevel: 1,
+    fitnessXp: 0,
+    workoutsCompleted: 0,
+    energy: 100,
   };
 }
 
@@ -656,6 +674,134 @@ export function repairHouse(state: GameState): {
   };
 }
 
+const VALID_HAIR_STYLES: HairStyle[] = [
+  'short_layered',
+  'ponytail',
+  'bob',
+  'buzz_part',
+];
+const VALID_BODY_BUILDS: BodyBuild[] = ['slim', 'athletic', 'broad'];
+const VALID_OUTFIT_STYLES: OutfitStyle[] = [
+  'home_casual',
+  'athleisure',
+  'pro_gym',
+];
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function cleanHex(value: unknown, fallback: string): string {
+  return typeof value === 'string' && HEX_COLOR_RE.test(value) ? value : fallback;
+}
+
+export function sanitizeCharacterProfile(
+  input?: Partial<CharacterProfile> | null,
+): CharacterProfile {
+  const base = DEFAULT_CHARACTER_PROFILE;
+  if (!input || typeof input !== 'object') {
+    return { ...base };
+  }
+  const rawName = typeof input.name === 'string' ? input.name.trim() : '';
+  const name = rawName.length > 0 ? rawName.slice(0, 12) : base.name;
+  return {
+    presetId:
+      typeof input.presetId === 'string' && input.presetId.length > 0
+        ? input.presetId
+        : 'custom',
+    name,
+    hairStyle:
+      input.hairStyle && VALID_HAIR_STYLES.includes(input.hairStyle)
+        ? input.hairStyle
+        : base.hairStyle,
+    hairColor: cleanHex(input.hairColor, base.hairColor),
+    skinTone: cleanHex(input.skinTone, base.skinTone),
+    topColor: cleanHex(input.topColor, base.topColor),
+    bottomColor: cleanHex(input.bottomColor, base.bottomColor),
+    accentColor: cleanHex(input.accentColor, base.accentColor),
+    bodyBuild:
+      input.bodyBuild && VALID_BODY_BUILDS.includes(input.bodyBuild)
+        ? input.bodyBuild
+        : base.bodyBuild,
+    outfitStyle:
+      input.outfitStyle && VALID_OUTFIT_STYLES.includes(input.outfitStyle)
+        ? input.outfitStyle
+        : base.outfitStyle,
+    hasHeadband:
+      typeof input.hasHeadband === 'boolean'
+        ? input.hasHeadband
+        : base.hasHeadband,
+  };
+}
+
+export function getXpForNextFitnessLevel(level: number): number {
+  return Math.max(100, 100 + Math.max(0, level - 1) * 40);
+}
+
+export function canStartWorkout(
+  state: GameState,
+  kind: WorkoutKind,
+): { ok: boolean; reason?: string } {
+  const spec = getWorkoutSpec(kind);
+  if (state.energy < spec.energyCost) {
+    return {
+      ok: false,
+      reason: `체력이 부족합니다 (${Math.round(state.energy)}%). 소파에서 잠시 쉬고 운동하세요!`,
+    };
+  }
+  return { ok: true };
+}
+
+export function completeWorkout(
+  state: GameState,
+  kind: WorkoutKind,
+): {
+  ok: boolean;
+  state: GameState;
+  earned: number;
+  xpGain: number;
+  leveledUp: boolean;
+  newLevel: number;
+} {
+  const spec = getWorkoutSpec(kind);
+  const stats = computeHouseStats(state);
+  const earned = Math.round(spec.baseReward * Math.max(1, stats.rewardMultiplier * 0.85));
+
+  let fitnessLevel = Math.max(1, state.fitnessLevel ?? 1);
+  let fitnessXp = Math.max(0, state.fitnessXp ?? 0) + spec.xpGain;
+  let leveledUp = false;
+
+  while (fitnessXp >= getXpForNextFitnessLevel(fitnessLevel)) {
+    fitnessXp -= getXpForNextFitnessLevel(fitnessLevel);
+    fitnessLevel += 1;
+    leveledUp = true;
+  }
+
+  return {
+    ok: true,
+    earned,
+    xpGain: spec.xpGain,
+    leveledUp,
+    newLevel: fitnessLevel,
+    state: {
+      ...state,
+      money: state.money + earned,
+      totalEarned: state.totalEarned + earned,
+      fitnessLevel,
+      fitnessXp,
+      workoutsCompleted: (state.workoutsCompleted ?? 0) + 1,
+      energy: Math.max(0, Math.round((state.energy - spec.energyCost) * 10) / 10),
+    },
+  };
+}
+
+export function recoverEnergy(state: GameState, amount: number): GameState {
+  if (amount <= 0 || state.energy >= 100) return state;
+  const next = Math.min(100, Math.round((state.energy + amount) * 10) / 10);
+  if (next === state.energy) return state;
+  return {
+    ...state,
+    energy: next,
+  };
+}
+
 export const SAVE_STORAGE_KEY = 'my_home_sim_save_v1';
 
 export function serializeSave(state: GameState): string {
@@ -719,6 +865,14 @@ export function parseSave(raw: string | null): GameState | null {
         0,
         Math.round(parsed.disastersSurvived ?? 0),
       ),
+      character: sanitizeCharacterProfile(parsed.character),
+      fitnessLevel: Math.max(1, Math.round(parsed.fitnessLevel ?? 1)),
+      fitnessXp: Math.max(0, Math.round(parsed.fitnessXp ?? 0)),
+      workoutsCompleted: Math.max(0, Math.round(parsed.workoutsCompleted ?? 0)),
+      energy:
+        typeof parsed.energy === 'number'
+          ? Math.max(0, Math.min(100, parsed.energy))
+          : 100,
     };
   } catch {
     return null;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getSeasonSpec, getWeatherSpec } from '../game/catalog';
 import { Season, WeatherKind } from '../game/types';
+import { CityEnvironment } from './cityEnvironment';
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -51,6 +52,7 @@ export class OutdoorEnvironment {
   private snowCapMat: THREE.MeshStandardMaterial;
   private trunkMat: THREE.MeshStandardMaterial;
 
+  private cityEnv: CityEnvironment;
   private trees: TreeInstance[] = [];
   private yardRingGroup = new THREE.Group();
   private lightningBoltMesh: THREE.Mesh;
@@ -66,7 +68,7 @@ export class OutdoorEnvironment {
   private gridW = 6;
   private gridD = 6;
 
-  constructor() {
+  constructor(maxAnisotropy = 4) {
     this.root.name = 'OutdoorEnvironment';
 
     this.groundMat = new THREE.MeshStandardMaterial({
@@ -102,47 +104,22 @@ export class OutdoorEnvironment {
       metalness: 0.02,
     });
 
-    // Main circular outdoor ground extending into fog
-    const ground = new THREE.Mesh(
-      new THREE.CircleGeometry(30, 48),
-      this.groundMat,
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.34;
-    ground.receiveShadow = true;
-    this.root.add(ground);
+    // Urban city neighborhood (roads, sidewalks, subway station, train, mart, cafe, skyline)
+    this.cityEnv = new CityEnvironment(maxAnisotropy);
+    this.root.add(this.cityEnv.root);
 
-    // Subtle rolling terrain mounds along perimeter (natural border, no box walls)
-    const hillAngles = [
-      -2.7, -2.2, -1.7, -1.2, -0.7, 0.35, 0.95, 1.8, 2.5,
-    ];
-    for (let i = 0; i < hillAngles.length; i++) {
-      const ang = hillAngles[i];
-      const dist = 16.5 + (i % 3) * 2.4;
-      const radius = 3.2 + (i % 3) * 1.1;
-      const hill = new THREE.Mesh(
-        new THREE.SphereGeometry(radius, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
-        this.hillMat,
-      );
-      hill.scale.set(1.4, 0.45 + (i % 2) * 0.15, 1.1);
-      hill.position.set(Math.cos(ang) * dist, -0.36, Math.sin(ang) * dist);
-      hill.receiveShadow = true;
-      this.root.add(hill);
-    }
-
-    // Stepping stones & garden lamp outside
+    // Stepping stones & compact yard fence behind house
     this.root.add(this.yardRingGroup);
     this.buildYardDetails();
 
-    // Composite 3-12 part trees placed naturally around the house (visible in default & title views)
+    // Composite seasonal street trees placed cleanly on inner sidewalk corners & park
     const treeSpecs: Array<[number, number, number]> = [
-      [-1.1, -1.3, 1.08],
-      [0.65, -1.45, 0.96],
-      [-1.6, 0.25, 1.12],
-      [-1.45, -1.9, 0.9],
-      [1.75, -0.95, 1.04],
-      [-1.25, 1.75, 0.92],
-      [1.85, 1.45, 0.88],
+      [-1, -1, 0.88],
+      [1, -1, 0.86],
+      [-1, 1, 0.84],
+      [1, 1, 0.82],
+      [-2, -1, 0.94],
+      [2, -1, 0.9],
     ];
     treeSpecs.forEach(([rx, rz, sc], idx) => {
       const t = this.buildCompositeTree(rx, rz, sc, idx * 1.15);
@@ -331,23 +308,32 @@ export class OutdoorEnvironment {
   public setHouseBounds(gridW: number, gridD: number) {
     this.gridW = gridW;
     this.gridD = gridD;
-    const halfW = gridW / 2 + 1.4;
-    const halfD = gridD / 2 + 1.4;
+    this.cityEnv.setHouseBounds(gridW, gridD);
 
-    for (const t of this.trees) {
-      const x =
-        t.baseRelX < 0 ? -halfW + t.baseRelX * 1.45 : halfW + t.baseRelX * 1.35;
-      const z =
-        t.baseRelZ < 0 ? -halfD + t.baseRelZ * 1.45 : halfD + t.baseRelZ * 1.35;
-      t.group.position.set(x, -0.34, z);
-    }
+    const lotHalfW = gridW / 2 + 1.1;
+    const lotHalfD = gridD / 2 + 1.1;
 
-    this.yardRingGroup.position.set(0, 0, -halfD - 0.8);
+    // Place street trees cleanly on inner sidewalk corners & behind-corner pockets (flush at y = -0.22)
+    const spots: Array<[number, number]> = [
+      [-lotHalfW - 0.85, -lotHalfD - 0.9],
+      [lotHalfW + 0.85, -lotHalfD - 0.9],
+      [-lotHalfW - 0.85, lotHalfD + 0.9],
+      [lotHalfW + 1.2, -lotHalfD + 3.2],
+      [-lotHalfW - 8.4, -lotHalfD - 9.4],
+      [lotHalfW + 2.8, -lotHalfD - 9.4],
+    ];
+    this.trees.forEach((t, idx) => {
+      const [x, z] = spots[idx % spots.length];
+      t.group.position.set(x, -0.22, z);
+    });
+
+    this.yardRingGroup.position.set(0, 0, -lotHalfD + 0.65);
   }
 
   public setEnvironment(season: Season, weather: WeatherKind) {
     this.currentSeason = season;
     this.currentWeather = weather;
+    this.cityEnv.setEnvironment(season, weather);
 
     const showSnowCaps = season === 'winter';
     for (const t of this.trees) {
@@ -466,7 +452,10 @@ export class OutdoorEnvironment {
       t.canopyGroup.rotation.x = Math.cos(elapsedSec * 1.5 + t.phase) * 0.025 * wind;
     }
 
-    // 4. Pooled weather / seasonal particles
+    // 4. Update animated city vehicles, subway train, traffic lights & evening glow
+    this.cityEnv.update(dt, elapsedSec, this.currentSeason, this.currentWeather);
+
+    // 5. Pooled weather / seasonal particles
     this.updateWeatherParticles(dt, elapsedSec, wSpec.windStrength);
   }
 
@@ -603,6 +592,7 @@ export class OutdoorEnvironment {
   }
 
   public dispose() {
+    this.cityEnv.dispose();
     this.groundMat.dispose();
     this.hillMat.dispose();
     this.foliageMatPrimary.dispose();

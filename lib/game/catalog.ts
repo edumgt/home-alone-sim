@@ -590,7 +590,7 @@ export const WEATHER_SPECS: Record<WeatherKind, WeatherSpec> = {
     burstDamage: 0,
     durationSec: 15,
     skyDarken: 0,
-    fogDensity: 0.014,
+    fogDensity: 0.008,
     windStrength: 0.25,
   },
   rain: {
@@ -602,7 +602,7 @@ export const WEATHER_SPECS: Record<WeatherKind, WeatherSpec> = {
     burstDamage: 8,
     durationSec: 12,
     skyDarken: 0.48,
-    fogDensity: 0.024,
+    fogDensity: 0.015,
     windStrength: 0.6,
   },
   typhoon: {
@@ -614,7 +614,7 @@ export const WEATHER_SPECS: Record<WeatherKind, WeatherSpec> = {
     burstDamage: 14,
     durationSec: 11,
     skyDarken: 0.62,
-    fogDensity: 0.03,
+    fogDensity: 0.02,
     windStrength: 1.85,
   },
   hail: {
@@ -626,7 +626,7 @@ export const WEATHER_SPECS: Record<WeatherKind, WeatherSpec> = {
     burstDamage: 12,
     durationSec: 10,
     skyDarken: 0.42,
-    fogDensity: 0.022,
+    fogDensity: 0.014,
     windStrength: 0.9,
   },
   thunder: {
@@ -638,7 +638,7 @@ export const WEATHER_SPECS: Record<WeatherKind, WeatherSpec> = {
     burstDamage: 11,
     durationSec: 11,
     skyDarken: 0.68,
-    fogDensity: 0.028,
+    fogDensity: 0.018,
     windStrength: 1.1,
   },
 };

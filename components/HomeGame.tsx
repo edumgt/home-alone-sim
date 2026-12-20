@@ -144,6 +144,7 @@ export default function HomeGame() {
     const paramSetup = params.get('setup') === '1';
     const paramPose = params.get('pose') as WorkoutKind | 'idle' | null;
     const paramWorkout = params.get('workout') as WorkoutKind | null;
+    const paramCam = params.get('cam') as CameraPreset | null;
 
     let parsed: GameState | null = null;
     try {
@@ -222,6 +223,15 @@ export default function HomeGame() {
           window.setTimeout(() => {
             sceneRef.current?.commandStartWorkout(paramWorkout);
           }, 250);
+        }
+        if (
+          paramCam &&
+          (['default', 'closeup', 'top', 'city'] as CameraPreset[]).includes(paramCam)
+        ) {
+          setCameraPreset(paramCam);
+          window.setTimeout(() => {
+            sceneRef.current?.snapCameraPreset(paramCam);
+          }, 260);
         }
       }
     });
@@ -644,7 +654,7 @@ export default function HomeGame() {
   };
 
   const handleCycleCamera = () => {
-    const order: CameraPreset[] = ['default', 'closeup', 'top'];
+    const order: CameraPreset[] = ['default', 'city', 'closeup', 'top'];
     const next = order[(order.indexOf(cameraPreset) + 1) % order.length];
     setCameraPreset(next);
     sceneRef.current?.setCameraPreset(next);

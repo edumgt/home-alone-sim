@@ -37,7 +37,7 @@ const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _color = new THREE.Color();
 
-export type CameraPreset = 'default' | 'closeup' | 'top';
+export type CameraPreset = 'default' | 'closeup' | 'top' | 'city';
 
 export interface SceneCallbacks {
   onTroubleSolved: () => void;
@@ -234,16 +234,16 @@ export class HomeSimScene {
     ).texture;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 120);
-    this.camera.position.set(7.5, 6.2, 8.2);
+    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 180);
+    this.camera.position.set(8.2, 6.4, 9.6);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.08;
     this.controls.minDistance = 4.5;
-    this.controls.maxDistance = 20;
-    this.controls.minPolarAngle = 0.35;
-    this.controls.maxPolarAngle = Math.PI * 0.44;
+    this.controls.maxDistance = 32;
+    this.controls.minPolarAngle = 0.32;
+    this.controls.maxPolarAngle = Math.PI * 0.45;
     this.controls.target.set(0, 0.7, 0);
     this.controls.addEventListener('start', () => {
       this.camTransitionActive = false;
@@ -275,7 +275,7 @@ export class HomeSimScene {
     this.interiorLight.position.set(0, 2.4, 0);
     this.scene.add(this.interiorLight);
 
-    this.outdoorEnv = new OutdoorEnvironment();
+    this.outdoorEnv = new OutdoorEnvironment(this.maxAnisotropy);
     this.scene.add(this.outdoorEnv.root);
 
     this.tvScreenCtrl = createTvScreenController(this.maxAnisotropy);
@@ -754,8 +754,8 @@ export class HomeSimScene {
     const house = getHouseStep(this.gameState.houseStep);
     const span = Math.max(house.gridW, house.gridD);
     if (preset === 'default') {
-      this.desiredCamPos.set(span * 0.92, span * 0.78, span * 1.02);
-      this.desiredCamTarget.set(0, 0.7, 0);
+      this.desiredCamPos.set(span * 1.12, span * 0.88, span * 1.38);
+      this.desiredCamTarget.set(-0.3, 0.7, -0.8);
     } else if (preset === 'closeup') {
       this.desiredCamPos.set(
         this.charPos.x + 2.8,
@@ -763,11 +763,22 @@ export class HomeSimScene {
         this.charPos.z + 3.4,
       );
       this.desiredCamTarget.set(this.charPos.x, 0.8, this.charPos.z);
+    } else if (preset === 'city') {
+      this.desiredCamPos.set(span * 1.98, span * 1.56, span * 2.42);
+      this.desiredCamTarget.set(-0.4, 1.25, -4.4);
     } else {
-      this.desiredCamPos.set(0.01, span * 1.38, 1.5);
-      this.desiredCamTarget.set(0, 0.2, 0);
+      this.desiredCamPos.set(0.01, span * 1.85, 2.2);
+      this.desiredCamTarget.set(0, 0.2, -1.5);
     }
     this.camTransitionActive = true;
+  }
+
+  public snapCameraPreset(preset: CameraPreset) {
+    this.setCameraPreset(preset);
+    this.camera.position.copy(this.desiredCamPos);
+    this.controls.target.copy(this.desiredCamTarget);
+    this.controls.update();
+    this.camTransitionActive = false;
   }
 
   public interactWithFurniture(furnitureId: string) {
@@ -974,7 +985,7 @@ export class HomeSimScene {
     }
 
     this.scene.background = new THREE.Color(house.skyColor);
-    this.scene.fog = new THREE.FogExp2(house.skyColor, 0.022);
+    this.scene.fog = new THREE.FogExp2(house.skyColor, 0.011);
 
     const w = house.gridW;
     const d = house.gridD;
@@ -1122,36 +1133,7 @@ export class HomeSimScene {
       this.houseGroup.add(artCanvas);
     }
 
-    // Distant penthouse skyline silhouettes (step 4)
-    if (stepNum === 4) {
-      const bldgMat = new THREE.MeshStandardMaterial({
-        color: '#111827',
-        roughness: 0.7,
-      });
-      const winLitMat = new THREE.MeshStandardMaterial({
-        color: '#fde68a',
-        emissive: new THREE.Color('#fbbf24'),
-        emissiveIntensity: 1.1,
-      });
-      for (let i = 0; i < 6; i++) {
-        const bh = 3.2 + (i % 3) * 1.6;
-        const bx = -w * 0.9 - 5.2;
-        const bz = -d * 0.6 + i * 2.5;
-        const bldg = new THREE.Mesh(
-          new THREE.BoxGeometry(1.4, bh, 1.6),
-          bldgMat,
-        );
-        bldg.position.set(bx, bh / 2 - 2.2, bz);
-        this.houseGroup.add(bldg);
-
-        const strip = new THREE.Mesh(
-          new THREE.BoxGeometry(0.05, bh * 0.5, 0.32),
-          winLitMat,
-        );
-        strip.position.set(bx + 0.72, bh / 2 - 1.9, bz);
-        this.houseGroup.add(strip);
-      }
-    }
+    // Distant skyline silhouettes are now provided around all house steps by CityEnvironment
 
     // Update outdoor yard & trees around the house bounds
     this.outdoorEnv.setHouseBounds(w, d);
@@ -1520,14 +1502,14 @@ export class HomeSimScene {
         );
         this.camera.lookAt(this.charPos.x - 0.72, 0.85, this.charPos.z);
       } else {
-        const radius = Math.max(house.gridW, house.gridD) * 1.44;
-        const ang = this.elapsedSec * 0.16 + 0.78;
+        const radius = Math.max(house.gridW, house.gridD) * 1.68;
+        const ang = this.elapsedSec * 0.14 + 0.78;
         this.camera.position.set(
           Math.cos(ang) * radius,
-          radius * 0.62,
+          radius * 0.68,
           Math.sin(ang) * radius,
         );
-        this.camera.lookAt(-1.25, 0.75, 0.2);
+        this.camera.lookAt(-1.4, 1.0, -1.6);
         this.character.root.rotation.y = Math.atan2(
           this.camera.position.x - this.charPos.x,
           this.camera.position.z - this.charPos.z,

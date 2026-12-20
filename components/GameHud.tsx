@@ -186,7 +186,9 @@ export default function GameHud({
       ? '기본'
       : cameraPreset === 'closeup'
         ? '가까이'
-        : '위에서';
+        : cameraPreset === 'city'
+          ? '동네'
+          : '위에서';
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-5">

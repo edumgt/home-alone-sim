@@ -207,7 +207,7 @@ export class HomeSimScene {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.94;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
     );
@@ -250,10 +250,10 @@ export class HomeSimScene {
     });
 
     // 3-point warm/cool lighting rig
-    this.hemiLight = new THREE.HemisphereLight('#c4dcf5', '#4a3d33', 0.75);
+    this.hemiLight = new THREE.HemisphereLight('#c4dcf5', '#4a3d33', 0.65);
     this.scene.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight('#fff1d9', 1.65);
+    this.dirLight = new THREE.DirectionalLight('#fff0d8', 1.42);
     this.dirLight.position.set(7, 11, 6);
     this.dirLight.castShadow = !this.isSoftwareGl;
     this.dirLight.shadow.mapSize.set(1024, 1024);
@@ -267,11 +267,11 @@ export class HomeSimScene {
     this.dirLight.shadow.normalBias = 0.02;
     this.scene.add(this.dirLight);
 
-    const rimLight = new THREE.DirectionalLight('#9ec5ff', 0.45);
+    const rimLight = new THREE.DirectionalLight('#9ec5ff', 0.4);
     rimLight.position.set(-7, 5, -6);
     this.scene.add(rimLight);
 
-    this.interiorLight = new THREE.PointLight('#ffdca8', 0.9, 14, 1.5);
+    this.interiorLight = new THREE.PointLight('#ffdca8', 0.55, 14, 1.5);
     this.interiorLight.position.set(0, 2.4, 0);
     this.scene.add(this.interiorLight);
 
@@ -311,7 +311,7 @@ export class HomeSimScene {
     // Rolled-out sleek yoga mat prop for home training (hidden when not training)
     this.workoutMat = new THREE.Group();
     const matBase = new THREE.Mesh(
-      new THREE.BoxGeometry(0.92, 0.022, 1.92),
+      new THREE.BoxGeometry(0.96, 0.022, 2.26),
       new THREE.MeshStandardMaterial({
         color: '#0f766e',
         roughness: 0.88,
@@ -323,7 +323,7 @@ export class HomeSimScene {
     this.workoutMat.add(matBase);
 
     const matBorder = new THREE.Mesh(
-      new THREE.BoxGeometry(0.96, 0.016, 1.96),
+      new THREE.BoxGeometry(1.0, 0.016, 2.3),
       new THREE.MeshStandardMaterial({
         color: '#115e59',
         roughness: 0.9,
@@ -334,7 +334,7 @@ export class HomeSimScene {
     this.workoutMat.add(matBorder);
 
     const matRoll = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.068, 0.068, 0.92, 14),
+      new THREE.CylinderGeometry(0.068, 0.068, 0.96, 14),
       new THREE.MeshStandardMaterial({
         color: '#14b8a6',
         roughness: 0.82,
@@ -342,7 +342,7 @@ export class HomeSimScene {
       }),
     );
     matRoll.rotation.z = Math.PI / 2;
-    matRoll.position.set(0, 0.072, -0.94);
+    matRoll.position.set(0, 0.072, -1.16);
     matRoll.castShadow = true;
     this.workoutMat.add(matRoll);
 
@@ -759,10 +759,10 @@ export class HomeSimScene {
     } else if (preset === 'closeup') {
       this.desiredCamPos.set(
         this.charPos.x + 2.8,
-        2.6,
+        2.45,
         this.charPos.z + 3.4,
       );
-      this.desiredCamTarget.set(this.charPos.x, 0.8, this.charPos.z);
+      this.desiredCamTarget.set(this.charPos.x, 1.02, this.charPos.z);
     } else if (preset === 'city') {
       this.desiredCamPos.set(span * 1.98, span * 1.56, span * 2.42);
       this.desiredCamTarget.set(-0.4, 1.25, -4.4);
@@ -1484,23 +1484,23 @@ export class HomeSimScene {
         );
         this.camera.position.x = THREE.MathUtils.damp(
           this.camera.position.x,
-          this.charPos.x + 1.15,
+          this.charPos.x + 1.08,
           5.5,
           dt,
         );
         this.camera.position.y = THREE.MathUtils.damp(
           this.camera.position.y,
-          1.42,
+          1.52,
           5.5,
           dt,
         );
         this.camera.position.z = THREE.MathUtils.damp(
           this.camera.position.z,
-          this.charPos.z + 3.15,
+          this.charPos.z + 3.28,
           5.5,
           dt,
         );
-        this.camera.lookAt(this.charPos.x - 0.72, 0.85, this.charPos.z);
+        this.camera.lookAt(this.charPos.x - 0.68, 0.96, this.charPos.z);
       } else {
         const radius = Math.max(house.gridW, house.gridD) * 1.68;
         const ang = this.elapsedSec * 0.14 + 0.78;
